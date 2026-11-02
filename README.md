@@ -37,7 +37,10 @@ CrossApp/
     │   │
     │   ├── Domain/          # Доменна модель із поведінкою та інкапсуляцією (ЛР4)
     │   │   ├── Product.cs   # Багата доменна сутність (Rich Domain Model)
-    │   │   ├── ProductState.cs # Стан життєвого циклу товару (дод. завдання 3)
+    │   │   ├── ProductState.cs # Стан життєвого циклу товару
+    │   │   ├── Order.cs     # Замовлення на відвантаження (агрегат Order + OrderLine)
+    │   │   ├── OrderLine.cs # Рядок замовлення
+    │   │   ├── OrderStatus.cs # enum Draft / Confirmed / Cancelled (дод. завдання 3)
     │   │   ├── Warehouse.cs # Склад із захищеною колекцією товарів
     │   │   └── StockReceivingService.cs # Правило місткості складу (дод. завдання 2)
     │   │
@@ -97,7 +100,7 @@ dotnet run --project src/Cli -- --convert
 # Конвертація файлу, де частину рядків відхиляє імпортер, а частину — інваріанти домену
 dotnet run --project src/Cli -- --convert data/domain_test.csv
 
-# Додаткові завдання 2 і 3: місткість складу та переходи стану товару
+# Додаткові завдання 2 і 3: місткість складу, OrderStatus (Draft/Confirmed/Cancelled), стан товару
 dotnet run --project src/Cli -- --extra
 
 # Імпорт CSV-файлу з передачею аргументу шляху
@@ -151,6 +154,11 @@ dotnet run --project src/Cli -- --info
    * Сумарний залишок товарів на складі не перевищує `Capacity`; один SKU розміщується на складі лише один раз.
    * Перевіряється в `StockReceivingService` (`Place`, `Receive`), бо ні товар, ні склад окремо не мають усього потрібного стану. На 5-му тижні сервіс отримає сховища.
    * *Тип винятку:* `InvalidOperationException`.
+8. **Стан замовлення `OrderStatus` (додаткове завдання 3):**
+   * Переходи: `Draft` → `Confirmed` / `Cancelled`; `Confirmed` → `Cancelled`; `Cancelled` — кінцевий стан.
+   * Перевірка — switch expression по парі `(Status, target)` у `Order.EnsureTransition`.
+   * Не можна підтвердити порожнє замовлення; рядки додаються лише в стані `Draft`.
+   * Кількість у рядку > 0, ціна ≥ 0 (`ArgumentOutOfRangeException`); решта — `InvalidOperationException`.
 
 ---
 

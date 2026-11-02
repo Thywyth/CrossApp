@@ -114,7 +114,7 @@ public sealed class Product
     public static Product FromDto(ProductDto dto) =>
         Create(dto.Id, dto.Sku, dto.Name, dto.Unit, dto.Quantity);
 
-    // Додаткове завдання 3: зміна стану життєвого циклу з перевіркою допустимих переходів
+    // Зміна стану життєвого циклу з перевіркою допустимих переходів
     public void Suspend() => ChangeState(ProductState.Suspended);
 
     public void Resume() => ChangeState(ProductState.Active);

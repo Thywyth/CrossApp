@@ -1,6 +1,6 @@
 namespace Core.Domain;
 
-// Додаткове завдання 3: явний стан життєвого циклу товару.
+// Явний стан життєвого циклу товару (та сама ідея, що й OrderStatus у додатковому завданні 3).
 // Допустимі переходи перевіряє Product.ChangeState через switch expression:
 //   Active    -> Suspended, Discontinued
 //   Suspended -> Active, Discontinued

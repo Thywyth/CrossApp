@@ -138,7 +138,33 @@ static void RunExtraTasksDemo()
 
     Console.WriteLine();
 
-    Console.WriteLine("--- Додаткове завдання 3: стан товару і допустимі переходи (switch expression) ---");
+    Console.WriteLine("--- Додаткове завдання 3: enum OrderStatus (Draft, Confirmed, Cancelled) і допустимі переходи ---");
+    Order order = Order.Create("O-001", "C-015");
+    Console.WriteLine($"Створено                : {order}");
+    TryDo("Підтвердження порожнього замовлення", () => order.Confirm());
+
+    order.AddLine("sku-101", "Молоко пастеризоване 2.5%", 42.50m, 20);
+    order.AddLine("SKU-103", "Сир Гауда", 389.90m, 2);
+    TryDo("Рядок з нульовою кількістю", () => order.AddLine("SKU-102", "Хліб пшеничний", 28.00m, 0));
+    Console.WriteLine($"Додано 2 рядки          : {order}");
+    foreach (OrderLine line in order.Lines)
+    {
+        Console.WriteLine($"  {line.Sku} {line.Name} — {line.Quantity} x {line.Price:F2} = {line.Total:F2} грн");
+    }
+
+    order.Confirm();
+    Console.WriteLine($"Confirm()               : стан {order.Status}");
+    TryDo("Додавання рядка до підтвердженого замовлення", () => order.AddLine("SKU-102", "Хліб пшеничний", 28.00m, 5));
+    TryDo("Повторне підтвердження", () => order.Confirm());
+
+    order.Cancel();
+    Console.WriteLine($"Cancel()                : стан {order.Status}");
+    TryDo("Підтвердження скасованого замовлення", () => order.Confirm());
+    TryDo("Повторне скасування", () => order.Cancel());
+
+    Console.WriteLine();
+
+    Console.WriteLine("--- Додатково: стан товару ProductState і допустимі переходи (switch expression) ---");
     Product yogurt = Product.Create("P-020", "SKU-120", "Йогурт полуничний 2.5%", "шт", 30);
     Console.WriteLine($"Створено                : {yogurt.Sku}, стан {yogurt.State}, залишок {yogurt.Quantity}");
 
