@@ -1,13 +1,45 @@
 ﻿using Core;
+using Core.Abstractions;
 using Core.Domain;
 using Core.Dto;
 using Core.Import;
+using Core.Services;
+using Core.Storage;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
 
 if (args.Contains("--info") || args.Contains("--env"))
 {
     PrintEnvironmentInfo();
+    return 0;
+}
+
+// ЛР5: без аргументів або з --file / --cache / --factory — сервісний шар із вибором сховища
+if (args.Length == 0 || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
+{
+    // ===== Composition root: єдине місце, де створюються конкретні класи і зв'язуються між собою =====
+    bool useFile = args.Contains("--file");
+    string dataPath = Path.Combine(AppContext.BaseDirectory, "data", "catalog.json");
+
+    ICatalogStore store;
+    if (args.Contains("--factory"))
+    {
+        store = StoreFactory.Create(args);               // додаткове завдання 3: той самий вибір через фабрику
+    }
+    else
+    {
+        store = useFile
+            ? new FileCatalogStore(dataPath)
+            : new InMemoryCatalogStore(SampleData.Products());
+
+        if (args.Contains("--cache"))
+            store = new CachingCatalogStore(store);      // додаткове завдання 1: декоратор
+    }
+
+    var service = new CatalogService(store);         // ручний DI: залежність передається через конструктор
+    // ===== кінець composition root =====
+
+    RunCatalogDemo(service, store, useFile ? dataPath : null);
     return 0;
 }
 
@@ -25,8 +57,8 @@ if (args.Contains("--extra"))
     return 0;
 }
 
-// Якщо передано прапорець --domain або --lab4, або якщо CLI запущено без аргументів — виконуємо демонстрацію ЛР4
-if (args.Contains("--domain") || args.Contains("--lab4") || args.Length == 0)
+// Прапорець --domain або --lab4 — демонстрація ЛР4
+if (args.Contains("--domain") || args.Contains("--lab4"))
 {
     RunDomainDemo();
     return 0;
@@ -67,6 +99,72 @@ if (!string.IsNullOrEmpty(inputPath))
 }
 
 return 0;
+
+static void RunCatalogDemo(CatalogService service, ICatalogStore store, string? dataPath)
+{
+    Console.WriteLine("=== ЛАБОРАТОРНА РОБОТА 5: СЕРВІСНИЙ ШАР, ДВА СХОВИЩА, РУЧНИЙ DI ===");
+    Console.WriteLine($"Сховище: {(store is CachingCatalogStore ? store.ToString() : store.GetType().Name)}");
+    if (dataPath is not null)
+    {
+        Console.WriteLine($"Файл даних: {dataPath}");
+    }
+
+    Console.WriteLine($"Записів на початку: {service.All().Count}");
+    Console.WriteLine();
+
+    Console.WriteLine("--- Сценарій 1: додати, змінити, знайти, показати список ---");
+    Product created = service.Add("SKU-201", "Сметана 20% 350г", "шт", 50);
+    Console.WriteLine($"Додано           : {created}");
+
+    service.Receive(created.Id, 25);
+    Console.WriteLine($"Прихід (+25)     : {service.Find(created.Id)}");
+
+    service.Issue(created.Id, 10);
+    Console.WriteLine($"Видача (-10)     : {service.Find(created.Id)}");
+
+    Console.WriteLine($"Пошук id={created.Id}: {service.Find(created.Id)?.ToString() ?? "запису немає"}");
+    Console.WriteLine($"Пошук id=NONE    : {service.Find("NONE")?.ToString() ?? "запису немає (null)"}");
+
+    if (service.Find("P-016") is not null)
+    {
+        Console.WriteLine($"Видалено P-016   : {service.Remove("P-016")}");
+    }
+
+    Console.WriteLine();
+    IReadOnlyList<Product> all = service.All();
+    Console.WriteLine($"Список товарів ({all.Count}):");
+    Console.WriteLine($"  {"Id",-9} {"SKU",-9} {"Назва",-36} {"К-сть",6} Од.");
+    foreach (Product p in all)
+    {
+        Console.WriteLine($"  {p.Id,-9} {p.Sku,-9} {p.Name,-36} {p.Quantity,6} {p.Unit}");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine("--- Сценарій 2: відмови з людським повідомленням ---");
+    TryDo("Прихід для неіснуючого id", () => service.Receive("NONE", 5));
+    TryDo("Дубль id у сховищі", () => store.Add(service.Find(created.Id)!));
+    TryDo("Видача понад залишок", () => service.Issue(created.Id, 10_000));
+    TryDo("Додавання товару з порожнім SKU", () => service.Add("", "Товар без артикула", "шт", 1));
+
+    Console.WriteLine();
+    Console.WriteLine("--- Додаткове завдання 2: пошук за умовою Func<Product, bool> ---");
+    IReadOnlyList<Product> lowStock = service.Search(p => p.Quantity < 50);
+    Console.WriteLine($"Залишок < 50 ({lowStock.Count}): {string.Join(", ", lowStock.Select(p => $"{p.Sku}={p.Quantity}"))}");
+    IReadOnlyList<Product> byKg = service.Search(p => p.Unit == "кг");
+    Console.WriteLine($"Одиниця «кг» ({byKg.Count}): {string.Join(", ", byKg.Select(p => p.Sku))}");
+
+    if (store is CachingCatalogStore cache)
+    {
+        Console.WriteLine();
+        Console.WriteLine("--- Додаткове завдання 1: декоратор CachingCatalogStore ---");
+        Console.WriteLine($"Читань з кешу: {cache.Hits}, звернень до внутрішнього сховища: {cache.Misses}");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine(dataPath is null
+        ? $"Записів наприкінці: {service.All().Count}. Дані в пам'яті — після виходу з програми вони зникнуть."
+        : $"Записів наприкінці: {service.All().Count}. Дані збережено у файл — повторний запуск з --file їх побачить.");
+}
 
 static void RunDomainDemo()
 {

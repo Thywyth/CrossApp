@@ -34,6 +34,18 @@ CrossApp/
     ├── Core/                # Бібліотека класів (.NET Class Library)
     │   ├── Core.csproj      # Конфігурація (multi-targeting: net8.0;net10.0)
     │   ├── EnvironmentInfo.cs # Збір системних параметрів середовища
+    │   ├── SampleData.cs    # 18 початкових товарів для демо (ЛР5) і звітів (ЛР7)
+    │   │
+    │   ├── Abstractions/    # Контракти (ЛР5)
+    │   │   └── ICatalogStore.cs # Інтерфейс сховища: List / GetById / Add / Update / Remove
+    │   │
+    │   ├── Storage/         # Реалізації сховища (ЛР5)
+    │   │   ├── InMemoryCatalogStore.cs # Словник у пам'яті
+    │   │   ├── FileCatalogStore.cs     # JSON-файл (кеш + запис після кожної зміни)
+    │   │   └── CachingCatalogStore.cs  # Декоратор-кеш над іншим сховищем (дод. завдання 1)
+    │   │
+    │   ├── Services/        # Сервісний шар (ЛР5)
+    │   │   └── CatalogService.cs # Бізнес-операції: Add / Receive / Issue / Remove / All / Find / Search
     │   │
     │   ├── Domain/          # Доменна модель із поведінкою та інкапсуляцією (ЛР4)
     │   │   ├── Product.cs   # Багата доменна сутність (Rich Domain Model)
@@ -56,7 +68,8 @@ CrossApp/
     │
     └── Cli/                 # Консольний застосунок (.NET Console Executable)
         ├── Cli.csproj       # Має ProjectReference на Core
-        └── Program.cs       # Демонстрація домену (ЛР4), вибір стратегії імпорту та статистика
+        ├── StoreFactory.cs  # Фабрика сховища StoreFactory.Create(args) (дод. завдання 3)
+        └── Program.cs       # Composition root (ЛР5), демонстрації ЛР4, імпорт і статистика
 ```
 
 ### Призначення компонентів:
@@ -88,10 +101,20 @@ dotnet build src/Core/Core.csproj
 ### Сценарії запуску застосунку
 
 ```bash
-# Демонстрація доменної моделі та інваріантів (ЛР4, за замовчуванням)
+# ЛР5: сервісний шар зі сховищем у пам'яті (за замовчуванням) — дані зникають після виходу
 dotnet run --project src/Cli
 
-# Явний запуск демонстрації доменної моделі
+# ЛР5: файлове сховище — дані зберігаються у bin/Debug/net10.0/data/catalog.json і накопичуються між запусками
+dotnet run --project src/Cli -- --file
+
+# ЛР5, додаткове завдання 1: декоратор-кеш над будь-яким сховищем
+dotnet run --project src/Cli -- --cache
+dotnet run --project src/Cli -- --file --cache
+
+# ЛР5, додаткове завдання 3: вибір сховища через StoreFactory.Create(args)
+dotnet run --project src/Cli -- --factory --file
+
+# ЛР4: демонстрація доменної моделі та інваріантів
 dotnet run --project src/Cli -- --domain
 
 # Детальна конвертація ImportResult у доменні сутності Product (за замовчуванням data/sample.csv)
@@ -225,3 +248,21 @@ dotnet run --project src/Cli -- --info
 ```
 
 При компіляції формуються незалежні бінарні каталоги `bin/Debug/net8.0/` та `bin/Debug/net10.0/`.
+
+---
+
+## 8. Сервісний шар, два сховища та ручний DI (ЛР5)
+
+- **Інтерфейс сховища:** `ICatalogStore` (`src/Core/Abstractions/ICatalogStore.cs`) — `List()`, `GetById(id)`, `Add(item)`, `Update(item)`, `Remove(id)`.
+- **Реалізації:**
+  * `InMemoryCatalogStore` — словник у пам'яті з початковими даними `SampleData.Products()`; після виходу з програми дані зникають.
+  * `FileCatalogStore` — JSON-файл `data/catalog.json` у каталозі збірки (`AppContext.BaseDirectory`); кеш у пам'яті, дозавантаження при першому зверненні, запис на диск після кожної зміни. На диск пишуться `ProductDto`, мапінг — `Product.ToDto()` / `Product.FromDto()`.
+- **Сервіс:** `CatalogService` (`src/Core/Services/CatalogService.cs`) — `Add`, `Receive` (прихід), `Issue` (видача), `Remove`, `All`, `Find`, `Search(Func<Product, bool>)`. Залежить лише від `ICatalogStore`, який отримує через первинний конструктор.
+- **Composition root:** `src/Cli/Program.cs` — єдине місце, де створюються конкретні класи; реалізація обирається аргументом `--file`.
+- **Схема залежностей:** `Cli (Program.cs) → CatalogService → ICatalogStore ← InMemoryCatalogStore | FileCatalogStore`.
+- `Microsoft.Extensions.DependencyInjection` не підключено — впровадження залежностей ручне, через `new` у точці входу.
+
+### Додаткові завдання ЛР5
+1. **Декоратор `CachingCatalogStore`** — приймає інший `ICatalogStore`, кешує читання і скидає кеш при зміні; прапорець `--cache`.
+2. **Пошук `CatalogService.Search(Func<Product, bool>)`** — умову передає викликач, інтерфейс сховища не розширюється.
+3. **Фабрика `StoreFactory.Create(args)`** (`src/Cli/StoreFactory.cs`) — той самий вибір реалізації, винесений з `Program.cs`; прапорець `--factory`.
