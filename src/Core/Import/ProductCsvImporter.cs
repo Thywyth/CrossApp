@@ -9,7 +9,9 @@ public static class ProductCsvImporter
     // Роздільник — крапка з комою: запобігає конфліктам із комами в назвах товарів
     private const char Separator = ';';
 
-    public static ImportResult<ProductDto> Load(string path)
+    // Додаткове завдання 2 (тиждень 6): onSkipped — делегат Action<string>, який викликається для кожного
+    // пропущеного рядка. Що робити з повідомленням (вивести, порахувати, записати), вирішує той, хто викликає.
+    public static ImportResult<ProductDto> Load(string path, Action<string>? onSkipped = null)
     {
         var items = new List<ProductDto>();
         var errors = new List<string>();
@@ -40,7 +42,9 @@ public static class ProductCsvImporter
                     items.Add(ok.Value);
                     break;
                 case ParseFailed failed:
-                    errors.Add($"рядок {lineNumber}: {failed.Reason}");
+                    string message = $"рядок {lineNumber}: {failed.Reason}";
+                    errors.Add(message);
+                    onSkipped?.Invoke(message);
                     break;
             }
         }

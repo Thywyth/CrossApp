@@ -2,6 +2,7 @@
 using Core.Abstractions;
 using Core.Domain;
 using Core.Dto;
+using Core.Events;
 using Core.Import;
 using Core.Services;
 using Core.Storage;
@@ -14,8 +15,8 @@ if (args.Contains("--info") || args.Contains("--env"))
     return 0;
 }
 
-// ЛР5: без аргументів або з --file / --cache / --factory — сервісний шар із вибором сховища
-if (args.Length == 0 || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
+// ЛР6 (без аргументів) і ЛР5 (--lab5): сервісний шар; --file / --cache / --factory обирають сховище
+if (args.Length == 0 || args.Contains("--lab5") || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
 {
     // ===== Composition root: єдине місце, де створюються конкретні класи і зв'язуються між собою =====
     bool useFile = args.Contains("--file");
@@ -37,9 +38,24 @@ if (args.Length == 0 || args.Contains("--file") || args.Contains("--cache") || a
     }
 
     var service = new CatalogService(store);         // ручний DI: залежність передається через конструктор
+
+    if (args.Contains("--lab5"))
+    {
+        RunCatalogDemo(service, store, useFile ? dataPath : null);
+        return 0;
+    }
+
+    // ЛР6: журнал подій. Шлях через Path.Combine, каталог створює код
+    string logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
+    Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+
+    // Додаткове завдання 1: приймачі сповіщень передаються другому сервісу через конструктор
+    string sinkLogPath = Path.Combine(AppContext.BaseDirectory, "logs", "sinks.log");
+    INotificationSink[] sinks = [new ConsoleSink(), new FileSink(sinkLogPath)];
+    var sinkService = new CatalogService(store, sinks);
     // ===== кінець composition root =====
 
-    RunCatalogDemo(service, store, useFile ? dataPath : null);
+    RunEventsDemo(service, sinkService, store, logPath, sinkLogPath);
     return 0;
 }
 
@@ -148,9 +164,9 @@ static void RunCatalogDemo(CatalogService service, ICatalogStore store, string? 
 
     Console.WriteLine();
     Console.WriteLine("--- Додаткове завдання 2: пошук за умовою Func<Product, bool> ---");
-    IReadOnlyList<Product> lowStock = service.Search(p => p.Quantity < 50);
+    IReadOnlyList<Product> lowStock = service.FindAll(p => p.Quantity < 50);
     Console.WriteLine($"Залишок < 50 ({lowStock.Count}): {string.Join(", ", lowStock.Select(p => $"{p.Sku}={p.Quantity}"))}");
-    IReadOnlyList<Product> byKg = service.Search(p => p.Unit == "кг");
+    IReadOnlyList<Product> byKg = service.FindAll(p => p.Unit == "кг");
     Console.WriteLine($"Одиниця «кг» ({byKg.Count}): {string.Join(", ", byKg.Select(p => p.Sku))}");
 
     if (store is CachingCatalogStore cache)
@@ -329,6 +345,117 @@ static int RunConversionDemo(string path)
     Console.WriteLine(new string('-', 68));
     Console.WriteLine($"[СТАТИСТИКА КОНВЕРТАЦІЇ] Сутностей: {products.Count} | Помилок імпорту: {importErrorCount} | Порушень інваріантів: {errors.Count - importErrorCount}");
     return 0;
+}
+
+static void RunEventsDemo(CatalogService service, CatalogService sinkService, ICatalogStore store, string logPath, string sinkLogPath)
+{
+    Console.WriteLine("=== ЛАБОРАТОРНА РОБОТА 6: ДОМЕННІ ПОДІЇ, ДЕЛЕГАТИ ACTION/FUNC, ЛЯМБДИ ===");
+    Console.WriteLine($"Сховище: {(store is CachingCatalogStore ? store.ToString() : store.GetType().Name)}");
+    Console.WriteLine($"Журнал подій: {logPath}");
+    File.AppendAllText(logPath, $"--- запуск {DateTime.Now:yyyy-MM-dd HH:mm:ss} ---{Environment.NewLine}");
+    Console.WriteLine();
+
+    // Підписник 1: локальний метод. Має стале ім'я, тому його можна і підписати (+=), і відписати (-=)
+    void OnCatalogChanged(object? sender, CatalogChangedEventArgs e)
+    {
+        var line = ChangeLog.Format(e);
+        Console.WriteLine(line);
+        try
+        {
+            File.AppendAllText(logPath, line + Environment.NewLine);
+        }
+        catch (IOException ex)
+        {
+            Console.WriteLine($"  (не вдалося записати журнал: {ex.Message})");   // збій журналу не ламає операцію
+        }
+    }
+
+    Console.WriteLine("--- Підписка: два обробники ---");
+    service.Changed += OnCatalogChanged;
+    Console.WriteLine("service.Changed += OnCatalogChanged;      // підписник 1: консоль + logs/app.log");
+
+    // Підписник 2: лямбда із замиканням — змінює змінну changes, оголошену поза лямбдою
+    int changes = 0;
+    service.Changed += (_, _) =>
+    {
+        changes++;
+        Console.WriteLine($"         ↳ підписник 2 (лямбда): changes = {changes}");
+    };
+    Console.WriteLine("service.Changed += (_, _) => changes++;   // підписник 2: лямбда-лічильник");
+    Console.WriteLine();
+
+    Console.WriteLine("--- Операції: одна успішна зміна = одна подія; обробники викликаються в порядку підписки ---");
+    Product created = service.Add("SKU-301", "Йогурт питний персиковий 1л", "шт", 50);
+    service.Receive(created.Id, 25);
+    service.Issue(created.Id, 10);
+    Console.WriteLine($"Подій отримано: {changes}");
+    Console.WriteLine();
+
+    Console.WriteLine("--- Сценарій відмови: виняток є, рядка події немає ---");
+    TryEvent("Прихід з від'ємною кількістю", () => service.Receive(created.Id, -5));
+    TryEvent("Прихід для неіснуючого id", () => service.Receive("NONE", 5));
+    TryEvent("Видача понад залишок", () => service.Issue(created.Id, 10_000));
+    Console.WriteLine($"Подій отримано: {changes} (не змінилось — невдалі операції подій не дали)");
+    Console.WriteLine();
+
+    Console.WriteLine("--- Відписка: service.Changed -= OnCatalogChanged; ---");
+    service.Changed -= OnCatalogChanged;
+    Console.WriteLine("service.Receive(created.Id, 5);   // після відписки");
+    service.Receive(created.Id, 5);   // тиха операція: дані змінюються, рядка журналу немає
+    Console.WriteLine($"Receive(+5) виконано, залишок {service.Find(created.Id)!.Quantity}: рядка журналу немає, у файл нічого не записано");
+    Console.WriteLine($"Подій отримано: {changes} (+1 лише від лямбди-лічильника)");
+    Console.WriteLine();
+
+    Console.WriteLine("--- Func замість події: service.FindAll(p => p.Quantity < 10) ---");
+    IReadOnlyList<Product> low = service.FindAll(p => p.Quantity < 10);
+    Console.WriteLine($"Знайдено: {low.Count}");
+    foreach (Product p in low)
+    {
+        Console.WriteLine($"  {p}");
+    }
+    Console.WriteLine();
+
+    Console.WriteLine("--- Додаткове завдання 1: INotificationSink (ConsoleSink + FileSink) через конструктор ---");
+    Console.WriteLine($"Файл приймача: {sinkLogPath}");
+    Product kefir = sinkService.Add("SKU-302", "Кефір 1% 900г", "пак", 20);
+    sinkService.Issue(kefir.Id, 5);
+    sinkService.Remove(kefir.Id);
+    Console.WriteLine($"Подій service.Changed за цей час: {changes} — інший екземпляр сервісу, підписка на подію його не стосується");
+    Console.WriteLine();
+
+    Console.WriteLine("--- Додаткове завдання 2: Action<string> у методі імпорту (data/sample.csv) ---");
+    string csvPath = Path.Combine("data", "sample.csv");
+    if (!File.Exists(csvPath))
+    {
+        Console.WriteLine($"Файл не знайдено: {Path.GetFullPath(csvPath)} (запускайте з кореня репозиторію)");
+    }
+    else
+    {
+        int skipped = 0;
+        ImportResult<ProductDto> result = ProductCsvImporter.Load(csvPath, message =>
+        {
+            skipped++;   // замикання: лямбда змінює змінну skipped з Cli
+            Console.WriteLine($"  пропущено → {message}");
+        });
+        Console.WriteLine($"Імпортовано: {result.Items.Count}, пропущено: {skipped}");
+    }
+
+    Console.WriteLine();
+    Console.WriteLine($"Журнал подій дописано у файл: {logPath}");
+
+    static void TryEvent(string title, Action action)
+    {
+        try
+        {
+            action();
+            Console.WriteLine($"  {title}: операція НЕ впала — це помилка моделі!");
+        }
+        catch (Exception ex)
+        {
+            string firstLine = ex.Message.Split('\n')[0].Trim();   // ArgumentOutOfRange додає другий рядок «Actual value»
+            Console.WriteLine($"  {title}: {ex.GetType().Name} — {firstLine}");
+        }
+    }
 }
 
 static void TryDo(string title, Action action)

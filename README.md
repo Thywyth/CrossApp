@@ -37,7 +37,12 @@ CrossApp/
     │   ├── SampleData.cs    # 18 початкових товарів для демо (ЛР5) і звітів (ЛР7)
     │   │
     │   ├── Abstractions/    # Контракти (ЛР5)
-    │   │   └── ICatalogStore.cs # Інтерфейс сховища: List / GetById / Add / Update / Remove
+    │   │   ├── ICatalogStore.cs # Інтерфейс сховища: List / GetById / Add / Update / Remove
+    │   │   └── INotificationSink.cs # Приймач сповіщень (ЛР6, дод. завдання 1)
+    │   │
+    │   ├── Events/          # Доменні події (ЛР6)
+    │   │   ├── CatalogChangeKind.cs      # enum Added / Received / Issued / Removed
+    │   │   └── CatalogChangedEventArgs.cs # Дані події: Id, Kind, Delta, QuantityAfter, At
     │   │
     │   ├── Storage/         # Реалізації сховища (ЛР5)
     │   │   ├── InMemoryCatalogStore.cs # Словник у пам'яті
@@ -45,7 +50,7 @@ CrossApp/
     │   │   └── CachingCatalogStore.cs  # Декоратор-кеш над іншим сховищем (дод. завдання 1)
     │   │
     │   ├── Services/        # Сервісний шар (ЛР5)
-    │   │   └── CatalogService.cs # Бізнес-операції: Add / Receive / Issue / Remove / All / Find / Search
+    │   │   └── CatalogService.cs # Бізнес-операції + подія Changed (ЛР6) + FindAll(Func<Product, bool>)
     │   │
     │   ├── Domain/          # Доменна модель із поведінкою та інкапсуляцією (ЛР4)
     │   │   ├── Product.cs   # Багата доменна сутність (Rich Domain Model)
@@ -68,8 +73,12 @@ CrossApp/
     │
     └── Cli/                 # Консольний застосунок (.NET Console Executable)
         ├── Cli.csproj       # Має ProjectReference на Core
-        ├── StoreFactory.cs  # Фабрика сховища StoreFactory.Create(args) (дод. завдання 3)
-        └── Program.cs       # Composition root (ЛР5), демонстрації ЛР4, імпорт і статистика
+        ├── StoreFactory.cs  # Фабрика сховища StoreFactory.Create(args) (ЛР5, дод. завдання 3)
+        ├── Notifications/   # ЛР6: формат рядка журналу і приймачі сповіщень
+        │   ├── ChangeLog.cs   # Спільний формат рядка події
+        │   ├── ConsoleSink.cs # INotificationSink → консоль (дод. завдання 1)
+        │   └── FileSink.cs    # INotificationSink → файл logs/sinks.log (дод. завдання 1)
+        └── Program.cs       # Composition root, підписка на події (ЛР6), демонстрації ЛР4–5, імпорт
 ```
 
 ### Призначення компонентів:
@@ -101,18 +110,24 @@ dotnet build src/Core/Core.csproj
 ### Сценарії запуску застосунку
 
 ```bash
-# ЛР5: сервісний шар зі сховищем у пам'яті (за замовчуванням) — дані зникають після виходу
+# ЛР6: доменні події — підписка, відписка, журнал bin/Debug/net10.0/logs/app.log (за замовчуванням, сховище в пам'яті)
 dotnet run --project src/Cli
 
-# ЛР5: файлове сховище — дані зберігаються у bin/Debug/net10.0/data/catalog.json і накопичуються між запусками
+# ЛР6 з файловим сховищем (прапорці вибору сховища ЛР5 працюють і тут)
 dotnet run --project src/Cli -- --file
 
+# ЛР5: сервісний шар зі сховищем у пам'яті — дані зникають після виходу
+dotnet run --project src/Cli -- --lab5
+
+# ЛР5: файлове сховище — дані зберігаються у bin/Debug/net10.0/data/catalog.json і накопичуються між запусками
+dotnet run --project src/Cli -- --lab5 --file
+
 # ЛР5, додаткове завдання 1: декоратор-кеш над будь-яким сховищем
-dotnet run --project src/Cli -- --cache
-dotnet run --project src/Cli -- --file --cache
+dotnet run --project src/Cli -- --lab5 --cache
+dotnet run --project src/Cli -- --lab5 --file --cache
 
 # ЛР5, додаткове завдання 3: вибір сховища через StoreFactory.Create(args)
-dotnet run --project src/Cli -- --factory --file
+dotnet run --project src/Cli -- --lab5 --factory --file
 
 # ЛР4: демонстрація доменної моделі та інваріантів
 dotnet run --project src/Cli -- --domain
@@ -257,12 +272,38 @@ dotnet run --project src/Cli -- --info
 - **Реалізації:**
   * `InMemoryCatalogStore` — словник у пам'яті з початковими даними `SampleData.Products()`; після виходу з програми дані зникають.
   * `FileCatalogStore` — JSON-файл `data/catalog.json` у каталозі збірки (`AppContext.BaseDirectory`); кеш у пам'яті, дозавантаження при першому зверненні, запис на диск після кожної зміни. На диск пишуться `ProductDto`, мапінг — `Product.ToDto()` / `Product.FromDto()`.
-- **Сервіс:** `CatalogService` (`src/Core/Services/CatalogService.cs`) — `Add`, `Receive` (прихід), `Issue` (видача), `Remove`, `All`, `Find`, `Search(Func<Product, bool>)`. Залежить лише від `ICatalogStore`, який отримує через первинний конструктор.
+- **Сервіс:** `CatalogService` (`src/Core/Services/CatalogService.cs`) — `Add`, `Receive` (прихід), `Issue` (видача), `Remove`, `All`, `Find`, `FindAll(Func<Product, bool>)`. Залежить лише від `ICatalogStore`, який отримує через первинний конструктор.
 - **Composition root:** `src/Cli/Program.cs` — єдине місце, де створюються конкретні класи; реалізація обирається аргументом `--file`.
 - **Схема залежностей:** `Cli (Program.cs) → CatalogService → ICatalogStore ← InMemoryCatalogStore | FileCatalogStore`.
 - `Microsoft.Extensions.DependencyInjection` не підключено — впровадження залежностей ручне, через `new` у точці входу.
 
 ### Додаткові завдання ЛР5
 1. **Декоратор `CachingCatalogStore`** — приймає інший `ICatalogStore`, кешує читання і скидає кеш при зміні; прапорець `--cache`.
-2. **Пошук `CatalogService.Search(Func<Product, bool>)`** — умову передає викликач, інтерфейс сховища не розширюється.
+2. **Пошук `CatalogService.FindAll(Func<Product, bool>)`** (у ЛР5 називався `Search`, перейменовано в ЛР6 за методичкою) — умову передає викликач, інтерфейс сховища не розширюється.
 3. **Фабрика `StoreFactory.Create(args)`** (`src/Cli/StoreFactory.cs`) — той самий вибір реалізації, винесений з `Program.cs`; прапорець `--factory`.
+
+---
+
+## 9. Доменні події, делегати Action/Func, лямбди (ЛР6)
+
+- **Тип даних події:** `CatalogChangedEventArgs : EventArgs` (`src/Core/Events/`) — `Id`, `Kind` (`CatalogChangeKind`: `Added`, `Received`, `Issued`, `Removed`), `Delta`, `QuantityAfter`, `At`.
+- **Подія:** `public event EventHandler<CatalogChangedEventArgs>? Changed;` у `CatalogService`. Піднімається одним приватним методом `OnChanged` через `Changed?.Invoke(this, args)` — лише **після** успішної зміни стану. Якщо інваріант кинув виняток, події немає.
+- **Core не пише в консоль і не пише в журнал** — пошук `Console` і `logs` у `src/Core` нічого не знаходить.
+- **Підписники в Cli** (`RunEventsDemo` у `Program.cs`):
+  1. локальний метод `OnCatalogChanged` — рядок у консоль і в `logs/app.log`;
+  2. лямбда-лічильник `(_, _) => changes++` із замиканням над локальною змінною.
+- **Відписка:** `service.Changed -= OnCatalogChanged;` — наступна операція виконується, але рядка журналу немає; лічильник збільшується лише від лямбди.
+- **Журнал:** `Path.Combine(AppContext.BaseDirectory, "logs", "app.log")`, каталог створюється `Directory.CreateDirectory`. Кожен запуск дописує рядок-заголовок `--- запуск … ---`.
+- **Func замість події:** `service.FindAll(p => p.Quantity < 10)` — потрібне значення у відповідь, тому делегат, а не подія.
+- **Сценарій відмови:** від'ємна кількість, неіснуючий id, видача понад залишок — виняток виводиться, рядка події немає, лічильник не змінюється.
+
+Формат рядка журналу:
+```text
+23:20:10 Added    bab85421  +50 → залишок 50
+23:20:10 Received bab85421  +25 → залишок 75
+23:20:10 Issued   bab85421  -10 → залишок 65
+```
+
+### Додаткові завдання ЛР6
+1. **`INotificationSink`** (`src/Core/Abstractions/`) з реалізаціями `ConsoleSink` і `FileSink` (`src/Cli/Notifications/`, файл `logs/sinks.log`). Cli передає їх другому екземпляру `CatalogService` через конструктор (ручний DI тижня 5).
+2. **`Action<string>` у методі імпорту:** `ProductCsvImporter.Load(path, onSkipped)` викликає делегат для кожного пропущеного рядка; Cli передає лямбду, яка виводить і рахує пропуски.
