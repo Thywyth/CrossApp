@@ -33,12 +33,24 @@ CrossApp/
 │   ├── import.json          # 17 товарів для асинхронного імпорту (ЛР8)
 │   └── import_bad.json      # Імпорт із некоректним записом №3 (ЛР8)
 ├── tests/
-│   └── Core.Tests/          # xUnit-тести Core (ЛР8); посилання лише на Core
-│       ├── TestData.cs            # Власний маленький набір даних для тестів
-│       ├── CatalogServiceTests.cs # Інваріанти, DomainException, подія Changed
-│       ├── ReportServiceTests.cs  # Звіти: [Theory], детермінований топ-N, порожнє джерело
-│       └── ImportTests.cs         # Async-імпорт: скасування, таймаут, прогрес, потік, зіпсований файл
+│   ├── Core.Tests/          # xUnit-тести Core (ЛР8); посилання лише на Core
+│   │   ├── TestData.cs            # Власний маленький набір даних для тестів
+│   │   ├── CatalogServiceTests.cs # Інваріанти, DomainException, подія Changed
+│   │   ├── ReportServiceTests.cs  # Звіти: [Theory], детермінований топ-N, порожнє джерело
+│   │   ├── ImportTests.cs         # Async-імпорт: скасування, таймаут, прогрес, потік, зіпсований файл
+│   │   └── StorageTests.cs        # Шляхи з конфігурації, атомарний JSON (ЛР9)
+│   └── Api.Tests/           # Інтеграційні тести Api на WebApplicationFactory (ЛР10, дод. завдання 4)
+│       └── ProductApiTests.cs
 └── src/
+    ├── Api/                 # HTTP API на Minimal API (ЛР10); посилання лише на Core
+    │   ├── Program.cs       # DI, ProblemDetails, обробник винятків, OpenAPI + Scalar (лише Development)
+    │   ├── Api.http         # Готові запити: повний цикл create-read-update-delete і помилки
+    │   ├── Contracts/       # HTTP-контракт: ProductDto, SaveProductRequest, StockChangeRequest, PagedResult
+    │   ├── Endpoints/ProductEndpoints.cs # Маршрути /api/products
+    │   ├── Validation/      # FluentValidation-валідатори і фільтр ValidationFilter<T> (дод. завдання 2)
+    │   ├── Errors/ApiExceptionHandler.cs # DomainException → 409, кривий JSON → 400 (дод. завдання 3)
+    │   └── Properties/launchSettings.json # Порт http://localhost:5080
+    │
     ├── Core/                # Бібліотека класів (.NET Class Library)
     │   ├── Core.csproj      # Конфігурація (multi-targeting: net8.0;net10.0)
     │   ├── EnvironmentInfo.cs # Збір системних параметрів середовища
@@ -135,6 +147,10 @@ dotnet build src/Core/Core.csproj
 ### Сценарії запуску застосунку
 
 ```bash
+# ЛР10: HTTP API (порт 5080; Scalar UI — http://localhost:5080/scalar/v1)
+dotnet run --project src/Api --urls http://localhost:5080
+dotnet test                                                   # Core.Tests + Api.Tests
+
 # ЛР9: конфігурація, експорт / імпорт колекції в JSON (файл даних — з appsettings.json)
 dotnet run --project src/Cli -- config                     # показати налаштування, шлях до даних, наявність ApiKey
 dotnet run --project src/Cli -- export                     # записати каталог (20 товарів) у data/items.json
@@ -489,3 +505,59 @@ dotnet user-secrets set "Integration:ApiKey" "local-dev-key" --project src/Cli
 dotnet user-secrets list --project src/Cli
 ```
 Значення зберігається **поза репозиторієм**: Windows — `%APPDATA%\Microsoft\UserSecrets\<UserSecretsId>\secrets.json`, Linux / macOS — `~/.microsoft/usersecrets/<UserSecretsId>/secrets.json`. `git status` після `set` чистий; на CI або сервері замість user-secrets використовується змінна `CROSSAPP_Integration__ApiKey`.
+
+---
+
+## 13. Minimal API: CRUD над Core, валідація, OpenAPI (ЛР10)
+
+Друга точка входу `src/Api` використовує той самий Core, що й Cli; Core не залежить від ASP.NET Core.
+
+**Запуск:** `dotnet run --project src/Api --urls http://localhost:5080` (той самий порт зафіксовано в `src/Api/Properties/launchSettings.json`).
+У Development: документ OpenAPI — http://localhost:5080/openapi/v1.json, Scalar UI — http://localhost:5080/scalar/v1. У Production обидва маршрути вимкнені.
+
+### Маршрути
+| Метод | Шлях | Тіло | Відповіді |
+|---|---|---|---|
+| GET | `/api/products?page=1&pageSize=20&search=…` | — | 200 `{ items, total, page, pageSize }`, 400 |
+| GET | `/api/products/{id}` | — | 200 `ProductDto`, 404 |
+| POST | `/api/products` | `SaveProductRequest` | 201 + `Location`, 400 |
+| PUT | `/api/products/{id}` | `SaveProductRequest` | 200, 400, 404 |
+| DELETE | `/api/products/{id}` | — | 204, 404 |
+| GET | `/api/products/low-stock?threshold=5` | — | 200 (список `StockLine`), 400 |
+| POST | `/api/products/{id}/receive` | `{ "quantity": n }` | 200, 400, 404 |
+| POST | `/api/products/{id}/issue` | `{ "quantity": n }` | 200, 400, 404, 409 |
+| GET | `/health` | — | 200 |
+
+- **DTO:** назовні віддається `Api.Contracts.ProductDto` (`id, sku, name, unit, quantity`), а не `Product`; вхідний — `SaveProductRequest`.
+- **Валідація:** FluentValidation + фільтр `ValidationFilter<T>` → 400 `ValidationProblem` зі словником «поле → повідомлення». Кривий JSON / порожнє тіло → 400, не 500.
+- **Помилки:** `AddProblemDetails` + `UseExceptionHandler` + `ApiExceptionHandler`: `DomainException` → 409, невідомий виняток → 500 ProblemDetails без stack trace.
+- **DI:** `ICatalogStore` (InMemoryCatalogStore з 20 товарами) і `CatalogService` — **Singleton**: дані живуть між запитами; сховище потокобезпечне (`lock`). Валідатори — Singleton (без стану). Залежності приходять параметрами делегата маршруту.
+- **Подія тижня 6:** `CatalogService.Changed` слухає логер Api (`Каталог: Added 3988442e +40 → залишок 40`).
+
+### Приклади curl
+```bash
+curl -i -X POST http://localhost:5080/api/products -H "Content-Type: application/json" \
+  -d '{"sku":"SKU-501","name":"Гречка ядриця 1кг","unit":"пак","quantity":40}'
+# HTTP/1.1 201 Created   Location: /api/products/3988442e
+# {"id":"3988442e","sku":"SKU-501","name":"Гречка ядриця 1кг","unit":"пак","quantity":40}
+
+curl -i http://localhost:5080/api/products/3988442e                       # 200
+curl -i -X PUT http://localhost:5080/api/products/3988442e -H "Content-Type: application/json" \
+  -d '{"sku":"SKU-501","name":"","unit":"пак","quantity":35}'               # 400 errors.Name
+curl -i -X POST http://localhost:5080/api/products/3988442e/issue -H "Content-Type: application/json" \
+  -d '{"quantity":1000}'                                                    # 409 Conflict
+curl -i -X DELETE http://localhost:5080/api/products/3988442e              # 204
+curl -i http://localhost:5080/api/products/3988442e                       # 404
+
+curl -i -X POST http://localhost:5080/api/products -H "Content-Type: application/json" \
+  -d '{"sku":"","name":"X","unit":"","quantity":-1}'
+# 400 {"title":"One or more validation errors occurred.","status":400,
+#      "errors":{"Sku":["Артикул обов'язковий."],"Unit":["Одиниця виміру обов'язкова, до 20 символів."],"Quantity":["Кількість не може бути від'ємною."]}}
+```
+> У Git Bash на Windows кирилицю в `-d '…'` curl може передати не в UTF-8 (сервер відповість 400 «Некоректний запит»). Тоді покладіть тіло у файл UTF-8 і передайте `--data-binary @body.json`, або користуйтеся `src/Api/Api.http` чи Scalar.
+
+### Додаткові завдання ЛР10
+1. **Пагінація і пошук:** `GET /api/products?page=&pageSize=&search=` → `{ items, total, page, pageSize }`; некоректні `page` / `pageSize` → 400.
+2. **FluentValidation через `AddEndpointFilter`:** `SaveProductRequestValidator`, `StockChangeRequestValidator`, `ValidationFilter<T>` (`.WithValidation<T>()`).
+3. **`DomainException` → 409 Conflict** окремим `IExceptionHandler` (`ApiExceptionHandler`); там же некоректне тіло → 400.
+4. **Інтеграційні тести** (`tests/Api.Tests`, `WebApplicationFactory<Program>`, 9 тестів): POST → 201, GET за `Location` → 200; 400 за полями і за кривим JSON; PUT; DELETE → 404; 409; пагінація; 500 без деталей; OpenAPI/Scalar вимкнені в Production.

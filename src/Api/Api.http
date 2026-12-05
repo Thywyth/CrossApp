@@ -1,0 +1,62 @@
+# Запити до Api (VS Code REST Client / Visual Studio / Rider).
+# Спершу запустіть: dotnet run --project src/Api --urls http://localhost:5080
+@host = http://localhost:5080
+
+### Стан сервісу
+GET {{host}}/health
+
+### Список (сторінка 1, 5 записів, пошук)
+GET {{host}}/api/products?page=1&pageSize=5&search=молоко
+
+### Дефіцит: залишок менше 10
+GET {{host}}/api/products/low-stock?threshold=10
+
+### Існуючий товар
+GET {{host}}/api/products/P-001
+
+### Створити — 201 Created + Location
+# @name create
+POST {{host}}/api/products
+Content-Type: application/json
+
+{ "sku": "SKU-501", "name": "Гречка ядриця 1кг", "unit": "пак", "quantity": 40 }
+
+### Прочитати створений
+@id = {{create.response.body.$.id}}
+GET {{host}}/api/products/{{id}}
+
+### Замінити — 200 OK
+PUT {{host}}/api/products/{{id}}
+Content-Type: application/json
+
+{ "sku": "SKU-501", "name": "Гречка ядриця 900г", "unit": "пак", "quantity": 35 }
+
+### Замінити з порожньою назвою — 400 ValidationProblem
+PUT {{host}}/api/products/{{id}}
+Content-Type: application/json
+
+{ "sku": "SKU-501", "name": "", "unit": "пак", "quantity": 35 }
+
+### Видача понад залишок — 409 Conflict
+POST {{host}}/api/products/{{id}}/issue
+Content-Type: application/json
+
+{ "quantity": 1000 }
+
+### Видалити — 204 No Content
+DELETE {{host}}/api/products/{{id}}
+
+### Після видалення — 404 Not Found
+GET {{host}}/api/products/{{id}}
+
+### Некоректні поля — 400 з переліком полів
+POST {{host}}/api/products
+Content-Type: application/json
+
+{ "sku": "", "name": "X", "unit": "", "quantity": -1 }
+
+### Кривий тип поля — 400, а не 500
+POST {{host}}/api/products
+Content-Type: application/json
+
+{ "sku": "SKU-1", "name": "X", "unit": "шт", "quantity": "abc" }

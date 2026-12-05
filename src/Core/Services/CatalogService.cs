@@ -69,6 +69,22 @@ public sealed class CatalogService(ICatalogStore store, IEnumerable<INotificatio
         return true;
     }
 
+    // Тиждень 10 (PUT у Api): повна заміна товару з тим самим id. Сутність не мутується —
+    // створюється новий валідний Product (інваріанти перевіряє Product.Create). null — запису немає.
+    public Product? Replace(string id, string sku, string name, string unit, int quantity)
+    {
+        Product? existing = _store.GetById(id);
+        if (existing is null)
+        {
+            return null;
+        }
+
+        var replacement = Product.Create(id, sku, name, unit, quantity);
+        _store.Update(replacement);
+        OnChanged(replacement, CatalogChangeKind.Updated, quantity - existing.Quantity);
+        return replacement;
+    }
+
     public IReadOnlyList<Product> All() => _store.List();
 
     public Product? Find(string id) => _store.GetById(id);
