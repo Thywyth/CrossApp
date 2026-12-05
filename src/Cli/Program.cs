@@ -1,5 +1,7 @@
-﻿using Core;
+﻿using System.Reflection;
+using Core;
 using Core.Abstractions;
+using Core.Configuration;
 using Core.Domain;
 using Core.Dto;
 using Core.Events;
@@ -7,8 +9,32 @@ using Core.Import;
 using Core.Reports;
 using Core.Services;
 using Core.Storage;
+using Microsoft.Extensions.Configuration;
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+// ===== ЛР9: конфігурація. Пізніше додане джерело перекриває попереднє:
+// appsettings.json → appsettings.{Environment}.json → user-secrets → змінні CROSSAPP_* → аргументи --Ключ=значення
+var envName = Environment.GetEnvironmentVariable("CROSSAPP_ENVIRONMENT") ?? "Development";
+var config = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)   // файли налаштувань шукаються поруч із програмою, а не в поточному каталозі
+    .AddJsonFile("appsettings.json", optional: false, reloadOnChange: false)
+    .AddJsonFile($"appsettings.{envName}.json", optional: true)
+    .AddUserSecrets(Assembly.GetExecutingAssembly(), optional: true)
+    .AddEnvironmentVariables(prefix: "CROSSAPP_")
+    .AddCommandLine(Array.FindAll(args, a => a.StartsWith("--") && a.Contains('=')))   // лише пари --Ключ=значення
+    .Build();
+var options = config.Get<AppOptions>() ?? new AppOptions();
+
+// Проста змінна CROSSAPP_DATA_PATH перекриває розділ Storage
+var legacyDataPath = Environment.GetEnvironmentVariable("CROSSAPP_DATA_PATH");
+var storage = new StorageOptions
+{
+    DataPath = string.IsNullOrWhiteSpace(legacyDataPath) ? options.Storage.DataPath : legacyDataPath,
+    FileName = options.Storage.FileName
+};
+string dataPath = storage.ResolveFullPath(AppContext.BaseDirectory);   // відносний шлях — від каталогу програми, не від cwd
+string? apiKey = config["Integration:ApiKey"];                         // secret: друкуємо лише факт наявності
 
 if (args.Contains("--info") || args.Contains("--env"))
 {
@@ -21,63 +47,101 @@ string? command = args.FirstOrDefault(a => !a.StartsWith("--"));
 bool isReport = command is not null && command.StartsWith("report", StringComparison.OrdinalIgnoreCase);
 
 // ЛР8: асинхронний імпорт — import [шлях] або import-big; прапорці --timeout <мс>, --stream, --file
-bool isImport = command is "import" or "import-big";
+bool isImport = command is "import" or "import-big" or "import-data";
+
+// ЛР9: config — показати налаштування; export — записати каталог у файл даних; add — додати товар у файл даних
+if (command is "config" or "export" or "add")
+{
+    PrintConfigHeader(options, storage, dataPath, apiKey, envName, config);
+    try
+    {
+        var fileStore = new FileCatalogStore(dataPath);
+        return command switch
+        {
+            "export" => RunExport(fileStore),
+            "add" => RunAdd(new CatalogService(fileStore), fileStore, args, options.Warehouse.DefaultUnit),
+            _ => PrintStoredCount(fileStore)
+        };
+    }
+    catch (InvalidDataException ex)   // зіпсований JSON у файлі даних — повідомлення, а не stack trace
+    {
+        Console.WriteLine($"Помилка: {ex.Message}");
+        return 1;
+    }
+    catch (DomainException ex)
+    {
+        Console.WriteLine($"Дані відхилено: {ex.Message}");
+        return 1;
+    }
+}
 
 // ЛР6 (без аргументів), ЛР5 (--lab5), ЛР7 (report-*), ЛР8 (import): сервісний шар; --file / --cache / --factory / --empty обирають сховище
 if (args.Length == 0 || isReport || isImport || args.Contains("--lab5") || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
 {
-    // ===== Composition root: єдине місце, де створюються конкретні класи і зв'язуються між собою =====
-    bool useFile = args.Contains("--file");
-    string dataPath = Path.Combine(AppContext.BaseDirectory, "data", "catalog.json");
-
-    ICatalogStore store;
-    if (args.Contains("--factory"))
+    try
     {
-        store = StoreFactory.Create(args);               // додаткове завдання 3: той самий вибір через фабрику
-    }
-    else
-    {
-        store = useFile
-            ? new FileCatalogStore(dataPath)
-            : args.Contains("--empty") || isImport
-                ? new InMemoryCatalogStore()                     // ЛР7: порожнє джерело; ЛР8: імпорт у порожнє сховище
-                : new InMemoryCatalogStore(SampleData.Products());
+        // ===== Composition root: єдине місце, де створюються конкретні класи і зв'язуються між собою =====
+        bool useFile = args.Contains("--file");
 
-        if (args.Contains("--cache"))
-            store = new CachingCatalogStore(store);      // додаткове завдання 1: декоратор
-    }
+        ICatalogStore store;
+        if (args.Contains("--factory"))
+        {
+            store = StoreFactory.Create(args, dataPath);     // додаткове завдання 3: той самий вибір через фабрику
+        }
+        else
+        {
+            store = useFile
+                ? new FileCatalogStore(dataPath)
+                : args.Contains("--empty") || isImport
+                    ? new InMemoryCatalogStore()                     // ЛР7: порожнє джерело; ЛР8: імпорт у порожнє сховище
+                    : new InMemoryCatalogStore(SampleData.Products());
 
-    var service = new CatalogService(store);         // ручний DI: залежність передається через конструктор
+            if (args.Contains("--cache"))
+                store = new CachingCatalogStore(store);      // додаткове завдання 1: декоратор
+        }
 
-    if (isReport)
-    {
-        RunReport(command!, service);
+        var service = new CatalogService(store);         // ручний DI: залежність передається через конструктор
+
+        if (isReport)
+        {
+            RunReport(command!, service);
+            return 0;
+        }
+
+        if (isImport)
+        {
+            if (command == "import-data")
+            {
+                PrintConfigHeader(options, storage, dataPath, apiKey, envName, config);
+            }
+            return await RunImportAsync(service, command!, args, dataPath);   // top-level await: Main стає async Task<int>
+        }
+
+        if (args.Contains("--lab5"))
+        {
+            RunCatalogDemo(service, store, useFile ? dataPath : null);
+            return 0;
+        }
+
+        // ЛР6: журнал подій. Шлях через Path.Combine, каталог створює код
+        string logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
+        Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
+
+        // Додаткове завдання 1: приймачі сповіщень передаються другому сервісу через конструктор
+        string sinkLogPath = Path.Combine(AppContext.BaseDirectory, "logs", "sinks.log");
+        INotificationSink[] sinks = [new ConsoleSink(), new FileSink(sinkLogPath)];
+        var sinkService = new CatalogService(store, sinks);
+        // ===== кінець composition root =====
+
+        RunEventsDemo(service, sinkService, store, logPath, sinkLogPath);
         return 0;
     }
-
-    if (isImport)
+    // ЛР9: зіпсований файл даних у будь-якому режимі з --file — зрозуміле повідомлення, а не stack trace
+    catch (InvalidDataException ex)
     {
-        return await RunImportAsync(service, command!, args);   // top-level await: Main стає async Task<int>
+        Console.WriteLine($"Помилка: {ex.Message}");
+        return 1;
     }
-
-    if (args.Contains("--lab5"))
-    {
-        RunCatalogDemo(service, store, useFile ? dataPath : null);
-        return 0;
-    }
-
-    // ЛР6: журнал подій. Шлях через Path.Combine, каталог створює код
-    string logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app.log");
-    Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
-
-    // Додаткове завдання 1: приймачі сповіщень передаються другому сервісу через конструктор
-    string sinkLogPath = Path.Combine(AppContext.BaseDirectory, "logs", "sinks.log");
-    INotificationSink[] sinks = [new ConsoleSink(), new FileSink(sinkLogPath)];
-    var sinkService = new CatalogService(store, sinks);
-    // ===== кінець composition root =====
-
-    RunEventsDemo(service, sinkService, store, logPath, sinkLogPath);
-    return 0;
 }
 
 // Прапорець --convert: детальний вивід конвертації ImportResult у доменні сутності (за замовчуванням data/sample.csv)
@@ -370,7 +434,7 @@ static int RunConversionDemo(string path)
 
 // ЛР8: асинхронний імпорт з Ctrl+C, таймаутом і роздільною обробкою скасування, доменних і технічних помилок.
 // Ланцюжок токена: cts.Token (Cli) -> service.ImportAsync -> importer.LoadAsync -> DeserializeAsync
-static async Task<int> RunImportAsync(CatalogService service, string command, string[] args)
+static async Task<int> RunImportAsync(CatalogService service, string command, string[] args, string dataFilePath)
 {
     // Позиційні аргументи (без прапорців "--…" і без значення після --timeout): [0] — команда, [1] — шлях
     var positional = new List<string>();
@@ -389,9 +453,12 @@ static async Task<int> RunImportAsync(CatalogService service, string command, st
     }
 
     bool stream = args.Contains("--stream");
-    string path = command == "import-big"
-        ? Path.Combine(AppContext.BaseDirectory, "data", "big.json")
-        : positional.Count > 1 ? positional[1] : Path.Combine("data", "import.json");
+    string path = command switch
+    {
+        "import-big" => Path.Combine(AppContext.BaseDirectory, "data", "big.json"),
+        "import-data" => dataFilePath,   // ЛР9: імпорт колекції з файлу даних, шлях якого задає конфігурація
+        _ => positional.Count > 1 ? positional[1] : Path.Combine("data", "import.json")
+    };
 
     using var cts = new CancellationTokenSource();
     ConsoleCancelEventHandler onCancelKey = (_, e) =>
@@ -478,6 +545,85 @@ static async Task<int> RunImportAsync(CatalogService service, string command, st
     finally
     {
         Console.CancelKeyPress -= onCancelKey;   // обробник не має пережити cts
+    }
+}
+
+// ===== ЛР9: конфігурація, експорт і додавання у файл даних =====
+
+static void PrintConfigHeader(AppOptions options, StorageOptions storage, string dataPath, string? apiKey,
+                              string envName, IConfigurationRoot config)
+{
+    Console.WriteLine($"Середовище : {options.EnvironmentName} (CROSSAPP_ENVIRONMENT={envName}), лог: {options.Logging.MinimumLevel}");
+    Console.WriteLine($"Файл даних : {dataPath}");
+    Console.WriteLine(apiKey is null ? "ApiKey: не заданий" : $"ApiKey: присутній, довжина {apiKey.Length}");
+
+    if (options.Logging.IsDebug)   // детальніший вивід лише в профілі Development (MinimumLevel = Debug)
+    {
+        Console.WriteLine($"[debug] Storage:DataPath = {storage.DataPath}, Storage:FileName = {storage.FileName}, " +
+                          $"CROSSAPP_DATA_PATH = {Environment.GetEnvironmentVariable("CROSSAPP_DATA_PATH") ?? "(не задано)"}");
+        Console.WriteLine($"[debug] Warehouse:DefaultUnit = {options.Warehouse.DefaultUnit}");
+        Console.WriteLine($"[debug] Поточний каталог (cwd)  : {Environment.CurrentDirectory}");
+        Console.WriteLine($"[debug] Каталог програми        : {AppContext.BaseDirectory}");
+        Console.WriteLine($"[debug] Джерела конфігурації    : {string.Join(" → ", config.Providers.Select(p => p.ToString()))}");
+    }
+}
+
+static int PrintStoredCount(FileCatalogStore store)
+{
+    Console.WriteLine($"Записів у файлі даних: {store.List().Count}");
+    return 0;
+}
+
+// Експорт усієї колекції в JSON: каталог складу записується у файл даних через FileCatalogStore
+// (атомарний запис, camelCase, кирилиця як є). Наявні записи оновлюються, нові додаються.
+static int RunExport(FileCatalogStore store)
+{
+    IReadOnlyList<Product> catalog = SampleData.Products();
+    foreach (Product product in catalog)
+    {
+        if (store.GetById(product.Id) is null)
+        {
+            store.Add(product);
+        }
+        else
+        {
+            store.Update(product);
+        }
+    }
+
+    Console.WriteLine($"Експортовано {catalog.Count} записів.");
+    Console.WriteLine($"Записів у файлі: {store.List().Count}");
+    Console.WriteLine($"{Path.GetFileName(store.FilePath)} (перший запис):");
+    foreach (string line in File.ReadLines(store.FilePath).Take(9))
+    {
+        Console.WriteLine($"  {line}");
+    }
+    Console.WriteLine("  …");
+    return 0;
+}
+
+// add <sku> <назва> <кількість> [одиниця] — якщо одиницю не вказано, береться Warehouse:DefaultUnit
+static int RunAdd(CatalogService service, FileCatalogStore store, string[] args, string defaultUnit)
+{
+    var positional = Array.FindAll(args, a => !a.StartsWith("--"));
+    if (positional.Length < 4 || !int.TryParse(positional[3], out int quantity))
+    {
+        Console.WriteLine("Використання: add <sku> <назва> <кількість> [одиниця]");
+        return 1;
+    }
+
+    string unit = positional.Length > 4 ? positional[4] : defaultUnit;
+    try
+    {
+        Product added = service.Add(positional[1], positional[2], unit, quantity);
+        Console.WriteLine($"Додано: {added}{(positional.Length > 4 ? "" : $"  (одиниця з Warehouse:DefaultUnit)")}");
+        Console.WriteLine($"Записів у файлі: {store.List().Count}");
+        return 0;
+    }
+    catch (ArgumentException ex)
+    {
+        Console.WriteLine($"Некоректні дані: {ex.Message.Split('\n')[0].Trim()}");
+        return 1;
     }
 }
 
