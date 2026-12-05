@@ -34,7 +34,7 @@ CrossApp/
     ├── Core/                # Бібліотека класів (.NET Class Library)
     │   ├── Core.csproj      # Конфігурація (multi-targeting: net8.0;net10.0)
     │   ├── EnvironmentInfo.cs # Збір системних параметрів середовища
-    │   ├── SampleData.cs    # 18 початкових товарів для демо (ЛР5) і звітів (ЛР7)
+    │   ├── SampleData.cs    # 20 товарів, переміщення і генератор 100 000 записів (ЛР5, ЛР7)
     │   │
     │   ├── Abstractions/    # Контракти (ЛР5)
     │   │   ├── ICatalogStore.cs # Інтерфейс сховища: List / GetById / Add / Update / Remove
@@ -43,6 +43,14 @@ CrossApp/
     │   ├── Events/          # Доменні події (ЛР6)
     │   │   ├── CatalogChangeKind.cs      # enum Added / Received / Issued / Removed
     │   │   └── CatalogChangedEventArgs.cs # Дані події: Id, Kind, Delta, QuantityAfter, At
+    │   │
+    │   ├── Reports/         # Звіти через LINQ (ЛР7)
+    │   │   ├── StockLine.cs            # record-DTO рядка звіту
+    │   │   ├── GroupSummary.cs         # record-DTO групи
+    │   │   ├── ReportService.cs        # Усі запити: LowStock, TopByQuantity, ByUnit, Totals (+ додаткові)
+    │   │   ├── EnumerableExtensions.cs # Метод-розширення TopBy<T> (дод. завдання 2)
+    │   │   ├── Movements.cs            # Переміщення і DTO для Join / GroupJoin (дод. завдання 1)
+    │   │   └── ReportBenchmark.cs      # Замір часу Stopwatch (дод. завдання 4)
     │   │
     │   ├── Storage/         # Реалізації сховища (ЛР5)
     │   │   ├── InMemoryCatalogStore.cs # Словник у пам'яті
@@ -110,6 +118,18 @@ dotnet build src/Core/Core.csproj
 ### Сценарії запуску застосунку
 
 ```bash
+# ЛР7: звіти через LINQ (прапорці --file і --empty обирають джерело, назвою звіту не вважаються)
+dotnet run --project src/Cli -- report-top        # топ-5 за залишком
+dotnet run --project src/Cli -- report-low        # дефіцит: залишок < 10
+dotnet run --project src/Cli -- report-groups     # групування за одиницею виміру
+dotnet run --project src/Cli -- report-sum        # кількість, сума, середнє, максимум
+dotnet run --project src/Cli -- report-lazy       # демо відкладеного виконання
+dotnet run --project src/Cli -- report-all        # чотири основні звіти поспіль
+dotnet run --project src/Cli -- report-sum --empty   # порожнє джерело — без винятків
+dotnet run --project src/Cli -- report-moves         # дод. 1: Join / GroupJoin
+dotnet run --project src/Cli -- report-groups-query  # дод. 3: синтаксис запитів
+dotnet run --project src/Cli -- report-bench         # дод. 4: Stopwatch на 100 000 записів
+
 # ЛР6: доменні події — підписка, відписка, журнал bin/Debug/net10.0/logs/app.log (за замовчуванням, сховище в пам'яті)
 dotnet run --project src/Cli
 
@@ -307,3 +327,37 @@ dotnet run --project src/Cli -- --info
 ### Додаткові завдання ЛР6
 1. **`INotificationSink`** (`src/Core/Abstractions/`) з реалізаціями `ConsoleSink` і `FileSink` (`src/Cli/Notifications/`, файл `logs/sinks.log`). Cli передає їх другому екземпляру `CatalogService` через конструктор (ручний DI тижня 5).
 2. **`Action<string>` у методі імпорту:** `ProductCsvImporter.Load(path, onSkipped)` викликає делегат для кожного пропущеного рядка; Cli передає лямбду, яка виводить і рахує пропуски.
+
+---
+
+## 10. Звіти через LINQ (ЛР7)
+
+Логіка звітів — у `src/Core/Reports/ReportService.cs`. Методи приймають `IEnumerable<Product>`, повертають `IReadOnlyList` з DTO (`StockLine`, `GroupSummary`) і нічого не виводять. У `Program.cs` немає жодного `Where` / `GroupBy`: лише вибір підкоманди через `switch` і вивід.
+
+| Метод | Питання, на яке відповідає | Оператори |
+|---|---|---|
+| `LowStock(source, threshold)` | Яких товарів не вистачає? | `Where`, `OrderBy`, `ThenBy`, `Select`, `ToList` |
+| `TopByQuantity(source, n)` | Яких товарів найбільше? | `TopBy` (`OrderByDescending`, `ThenBy`, `Take`), `Select` |
+| `ByUnit(source)` | Як залишки розподілені за одиницями? | `GroupBy`, `Count`, `Sum`, `Select`, `OrderByDescending` |
+| `Totals(source)` | Скільки позицій, усього, в середньому, максимум? | `ToList`, `Count`, `Sum`, `Average`, `Max` |
+
+- **Стабільний топ-N:** другий ключ сортування — SKU (`StringComparer.Ordinal`). У даних два товари із залишком 150 (`SKU-101`, `SKU-119`); у топ-5 завжди потрапляє `SKU-101`.
+- **Порожнє джерело:** `Totals` перевіряє `list.Count == 0` до виклику `Average` / `Max` і повертає нулі; інші звіти повертають порожній список. Перевірка: `report-sum --empty`.
+- **SampleData:** 20 записів, 6 одиниць виміру, 3 позиції із залишком менше 10.
+
+### Коли виконується запит (відкладене виконання)
+`Where`, `OrderBy`, `GroupBy` і `Select` лише описують запит; джерело перебирається, коли викликається завершальний оператор — у звітах це `ToList()` наприкінці ланцюжка, тому кожен звіт виконується рівно один раз і повертає готовий список. Демо `report-lazy` бере невиконаний запит `ReportService.LowStockQuery` над локальним списком: перший `query.Count()` дав **3**, а після додавання в список товару із залишком 3 той самий `query.Count()` дав **4**, бо `Count()` виконав запит заново на зміненому джерелі. Знімок `query.ToList()` після `source.Clear()` так і лишився з **4** рядками, тоді як сам запит повернув **0**.
+
+### Додаткові завдання ЛР7
+1. **Join / GroupJoin** (`report-moves`): товари × переміщення (`SampleData.Movements()`). `Join` дає рядок на кожне переміщення з назвою товару й відкидає переміщення неіснуючого товару `P-099`; `GroupJoin` дає рядок на кожен товар (навіть без переміщень) з кількістю переміщень і сумою.
+2. **Метод-розширення `TopBy<T>(this IEnumerable<T>, Func<T,int>, int, Func<T,string>)`** (`EnumerableExtensions.cs`) — використовується у двох звітах: `TopByQuantity` і `TopMovers`.
+3. **Синтаксис запитів** (`ByUnitQuery`, `report-groups-query`) дає той самий результат, що й `ByUnit` (`SequenceEqual` = `True`). Для групування він читається природніше — `group … by … into g` і `let total` називають проміжні значення словами. Але `group by` не приймає `StringComparer`, а для ланцюжків `Where → OrderBy → ThenBy → Take` методний синтаксис коротший і читається зліва направо, тому основні звіти лишились у методному синтаксисі.
+4. **Stopwatch на 100 000 записів** (`report-bench`, середнє з 5 запусків після прогріву):
+
+| Варіант | Час |
+|---|---|
+| Без `ToList` у середині ланцюжка | ≈ 4,6 мс |
+| `ToList` після кожного кроку | ≈ 4,6 мс |
+| Сортування **до** фільтра | ≈ 46 мс |
+
+`ToList` у середині ланцюжка тут майже нічого не коштує, бо після `Where` лишається лише ~10 % елементів, але й нічого не дає — це зайві копії. У 10 разів повільніше, коли сортування стоїть перед `Where`: `OrderBy` буферизує й сортує всі 100 000 елементів замість ~10 000.

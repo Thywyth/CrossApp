@@ -4,6 +4,7 @@ using Core.Domain;
 using Core.Dto;
 using Core.Events;
 using Core.Import;
+using Core.Reports;
 using Core.Services;
 using Core.Storage;
 
@@ -15,8 +16,12 @@ if (args.Contains("--info") || args.Contains("--env"))
     return 0;
 }
 
-// ЛР6 (без аргументів) і ЛР5 (--lab5): сервісний шар; --file / --cache / --factory обирають сховище
-if (args.Length == 0 || args.Contains("--lab5") || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
+// ЛР7: підкоманди звітів report-*. Аргументи, що починаються з "--" (наприклад --file), назвою звіту не є
+string? command = args.FirstOrDefault(a => !a.StartsWith("--"));
+bool isReport = command is not null && command.StartsWith("report", StringComparison.OrdinalIgnoreCase);
+
+// ЛР6 (без аргументів), ЛР5 (--lab5), ЛР7 (report-*): сервісний шар; --file / --cache / --factory / --empty обирають сховище
+if (args.Length == 0 || isReport || args.Contains("--lab5") || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
 {
     // ===== Composition root: єдине місце, де створюються конкретні класи і зв'язуються між собою =====
     bool useFile = args.Contains("--file");
@@ -31,13 +36,21 @@ if (args.Length == 0 || args.Contains("--lab5") || args.Contains("--file") || ar
     {
         store = useFile
             ? new FileCatalogStore(dataPath)
-            : new InMemoryCatalogStore(SampleData.Products());
+            : args.Contains("--empty")
+                ? new InMemoryCatalogStore()                     // ЛР7: порожнє джерело для перевірки звітів
+                : new InMemoryCatalogStore(SampleData.Products());
 
         if (args.Contains("--cache"))
             store = new CachingCatalogStore(store);      // додаткове завдання 1: декоратор
     }
 
     var service = new CatalogService(store);         // ручний DI: залежність передається через конструктор
+
+    if (isReport)
+    {
+        RunReport(command!, service);
+        return 0;
+    }
 
     if (args.Contains("--lab5"))
     {
@@ -112,7 +125,7 @@ if (!string.IsNullOrEmpty(inputPath))
             Console.WriteLine($"Помилка: непідтримуваний формат файлу '{extension}'. Очікується .csv або .json");
             return 1;
     }
-}
+} 
 
 return 0;
 
@@ -345,6 +358,141 @@ static int RunConversionDemo(string path)
     Console.WriteLine(new string('-', 68));
     Console.WriteLine($"[СТАТИСТИКА КОНВЕРТАЦІЇ] Сутностей: {products.Count} | Помилок імпорту: {importErrorCount} | Порушень інваріантів: {errors.Count - importErrorCount}");
     return 0;
+}
+
+// ЛР7: підкоманди звітів. Тут лише виклики ReportService і вивід — жодних Where / GroupBy
+static void RunReport(string command, CatalogService service)
+{
+    IReadOnlyList<Product> items = service.All();
+    Console.WriteLine($"=== ЛР7, {command}: записів у джерелі {items.Count} ===");
+
+    switch (command)
+    {
+        case "report-top":
+            Console.WriteLine("Топ-5 позицій за залишком (за спаданням; однаковий залишок — за SKU):");
+            PrintLines(ReportService.TopByQuantity(items, 5));
+            break;
+
+        case "report-low":
+            Console.WriteLine("Дефіцит: залишок менше 10 (за зростанням залишку):");
+            PrintLines(ReportService.LowStock(items, 10));
+            break;
+
+        case "report-groups":
+            Console.WriteLine("Групування за одиницею виміру (за спаданням сумарного залишку):");
+            PrintGroups(ReportService.ByUnit(items));
+            break;
+
+        case "report-sum":
+            var t = ReportService.Totals(items);
+            Console.WriteLine($"  позицій {t.Items}, всього {t.Total}, середнє {t.Average:F2}, макс {t.Max}");
+            break;
+
+        case "report-lazy":
+            RunLazyDemo(items);
+            break;
+
+        case "report-all":
+            foreach (string sub in new[] { "report-top", "report-low", "report-groups", "report-sum" })
+            {
+                Console.WriteLine();
+                RunReport(sub, service);
+            }
+            break;
+
+        // Додаткове завдання 1: Join і GroupJoin двох колекцій (товари × переміщення)
+        case "report-moves":
+            IReadOnlyList<StockMovement> movements = SampleData.Movements();
+            Console.WriteLine($"Join: переміщення з назвою товару (переміщень {movements.Count}, з товаром знайдено):");
+            IReadOnlyList<MovementLine> lines = ReportService.MovementLines(items, movements);
+            foreach (MovementLine l in lines)
+            {
+                Console.WriteLine($"  {l.Date:dd.MM.yyyy}  {l.Sku,-8} {l.Name,-36} {l.Delta,5:+0;-0}");
+            }
+            Console.WriteLine($"  рядків: {lines.Count} (переміщення товару P-099 відкинуто — такого товару немає)");
+            Console.WriteLine();
+            Console.WriteLine("GroupJoin + TopBy: топ-5 товарів за кількістю переміщень:");
+            foreach (MovementSummary s in ReportService.TopMovers(items, movements, 5))
+            {
+                Console.WriteLine($"  {s.Sku,-8} {s.Name,-36} переміщень: {s.Movements,2}  разом: {s.NetDelta,5:+0;-0}");
+            }
+            break;
+
+        // Додаткове завдання 3: той самий звіт у синтаксисі запитів
+        case "report-groups-query":
+            IReadOnlyList<GroupSummary> methodSyntax = ReportService.ByUnit(items);
+            IReadOnlyList<GroupSummary> querySyntax = ReportService.ByUnitQuery(items);
+            Console.WriteLine("Синтаксис запитів (from … group … by … into g … select):");
+            PrintGroups(querySyntax);
+            Console.WriteLine($"Результат збігається з методним синтаксисом (ByUnit): {methodSyntax.SequenceEqual(querySyntax)}");
+            break;
+
+        // Додаткове завдання 4: замір часу на 100 000 згенерованих записів
+        case "report-bench":
+            const int count = 100_000;
+            IReadOnlyList<Product> generated = SampleData.Generate(count);
+            Console.WriteLine($"Звіт «дефіцит < 50» на {count:N0} згенерованих записів, середнє з 5 запусків:");
+            foreach (BenchmarkResult r in ReportBenchmark.Run(generated, 50))
+            {
+                Console.WriteLine($"  {r.Variant,-40} рядків: {r.Rows,6}  час: {r.Milliseconds,8:F2} мс");
+            }
+            break;
+
+        default:
+            Console.WriteLine("Підкоманди: report-top | report-low | report-groups | report-sum | report-lazy | report-all");
+            Console.WriteLine("Додаткові:  report-moves | report-groups-query | report-bench");
+            Console.WriteLine("Прапорці:   --file (файлове сховище), --empty (порожнє джерело)");
+            break;
+    }
+
+    static void PrintLines(IReadOnlyList<StockLine> lines)
+    {
+        if (lines.Count == 0)
+        {
+            Console.WriteLine("  (немає позицій)");
+            return;
+        }
+
+        Console.WriteLine($"  {"SKU",-10} {"Назва",-36} {"К-сть",6} Од.");
+        foreach (StockLine l in lines)
+        {
+            Console.WriteLine($"  {l.Sku,-10} {l.Name,-36} {l.Quantity,6} {l.Unit}");
+        }
+    }
+
+    static void PrintGroups(IReadOnlyList<GroupSummary> groups)
+    {
+        if (groups.Count == 0)
+        {
+            Console.WriteLine("  (немає груп)");
+            return;
+        }
+
+        foreach (GroupSummary g in groups)
+        {
+            Console.WriteLine($"  {g.Key,-6} позицій: {g.Count,3}  сумарно: {g.TotalQuantity,6}");
+        }
+    }
+}
+
+// ЛР7, крок 3: відкладене виконання. Запит будує ReportService.LowStockQuery (без ToList),
+// а Cli лише рахує його результат до і після зміни джерела.
+static void RunLazyDemo(IReadOnlyList<Product> items)
+{
+    var source = items.ToList();   // локальний список: service.All() щоразу повертає новий знімок
+    IEnumerable<StockLine> query = ReportService.LowStockQuery(source, 10);   // запит побудовано, але не виконано
+
+    Console.WriteLine($"Дефіцитних до змін: {query.Count()}");
+
+    source.Add(Product.Create("tmp00001", "SKU-999", "Сіль кухонна 1кг", "пак", 3));
+    Console.WriteLine("source.Add(Сіль кухонна, залишок 3)");
+    Console.WriteLine($"Дефіцитних після змін: {query.Count()}   ← той самий запит, інше число: Count() виконав його заново");
+
+    List<StockLine> snapshot = query.ToList();   // результат зафіксовано
+    source.Clear();
+    Console.WriteLine("snapshot = query.ToList(); source.Clear()");
+    Console.WriteLine($"Запит після очищення джерела: {query.Count()}");
+    Console.WriteLine($"У знімку лишилось: {snapshot.Count}   ← знімок не залежить від джерела");
 }
 
 static void RunEventsDemo(CatalogService service, CatalogService sinkService, ICatalogStore store, string logPath, string sinkLogPath)
