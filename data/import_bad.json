@@ -1,0 +1,42 @@
+[
+  {
+    "Id": "I-001",
+    "Sku": "SKU-201",
+    "Name": "Сметана 20% 350г",
+    "Unit": "шт",
+    "Quantity": 40,
+    "Note": null
+  },
+  {
+    "Id": "I-002",
+    "Sku": "SKU-202",
+    "Name": "Творог 9% 500г",
+    "Unit": "пак",
+    "Quantity": 35,
+    "Note": null
+  },
+  {
+    "Id": "I-003",
+    "Sku": "SKU-203",
+    "Name": "Ряжанка 4% 500г",
+    "Unit": "пак",
+    "Quantity": -15,
+    "Note": null
+  },
+  {
+    "Id": "I-004",
+    "Sku": "SKU-204",
+    "Name": "Сир плавлений 90г",
+    "Unit": "шт",
+    "Quantity": 60,
+    "Note": null
+  },
+  {
+    "Id": "I-005",
+    "Sku": "SKU-205",
+    "Name": "Майонез 67% 300г",
+    "Unit": "шт",
+    "Quantity": 45,
+    "Note": null
+  }
+]

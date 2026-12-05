@@ -28,7 +28,7 @@ public sealed class CatalogService(ICatalogStore store, IEnumerable<INotificatio
         foreach (INotificationSink sink in _sinks)
         {
             sink.Notify(args);
-        }
+        } 
     }
 
     public Product Add(string sku, string name, string unit, int quantity)
@@ -81,6 +81,85 @@ public sealed class CatalogService(ICatalogStore store, IEnumerable<INotificatio
         return _store.List().Where(predicate).ToList();
     }
 
+    // ===== Тиждень 8: асинхронний імпорт =====
+
+    // Імпортер приходить параметром (ручний DI тижня 5); для кожного доданого запису піднімається подія Added (тиждень 6).
+    // Токен передається в LoadAsync і перевіряється в циклі. progress (додаткове завдання 3) отримує відсоток обробки.
+    public async Task<int> ImportAsync(ICatalogImporter importer, string path,
+                                       CancellationToken ct = default, IProgress<int>? progress = null)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+
+        var items = await importer.LoadAsync(path, ct);
+        var added = 0;
+        var lastPercent = -1;
+        for (var i = 0; i < items.Count; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (TryAddImported(items[i]))
+            {
+                added++;
+            }
+
+            var percent = (i + 1) * 100 / items.Count;
+            if (percent != lastPercent)   // звітуємо лише про зміну відсотка, а не про кожен запис
+            {
+                progress?.Report(percent);
+                lastPercent = percent;
+            }
+        }
+
+        return added;
+    }
+
+    // Додаткове завдання 1: потоковий імпорт через await foreach. Записи додаються, щойно прочитані,
+    // без проміжного списку на весь файл; токен передається в StreamAsync через WithCancellation.
+    public async Task<int> ImportStreamAsync(ICatalogImporter importer, string path, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(importer);
+
+        var added = 0;
+        await foreach (Product item in importer.StreamAsync(path).WithCancellation(ct))
+        {
+            if (TryAddImported(item))
+            {
+                added++;
+            }
+        }
+
+        return added;
+    }
+
+    // Додаткове завдання 2: зв'язані токени. Імпорт зупиняє або користувач (userToken, напр. Ctrl+C), або таймаут.
+    // Якщо спрацював саме таймаут, скасування перетворюється на TimeoutException — викликач бачить причину.
+    public async Task<int> ImportWithTimeoutAsync(ICatalogImporter importer, string path, TimeSpan timeout,
+                                                  CancellationToken userToken = default, IProgress<int>? progress = null)
+    {
+        using var timeoutCts = new CancellationTokenSource(timeout);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(userToken, timeoutCts.Token);
+        try
+        {
+            return await ImportAsync(importer, path, linked.Token, progress);
+        }
+        catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested && !userToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"Імпорт не завершився за {timeout.TotalMilliseconds:0} мс.", ex);
+        }
+    }
+
+    // Ідемпотентність імпорту: запис з уже наявним id пропускається
+    private bool TryAddImported(Product item)
+    {
+        if (_store.GetById(item.Id) is not null)
+        {
+            return false;
+        }
+
+        _store.Add(item);
+        OnChanged(item, CatalogChangeKind.Added, item.Quantity);
+        return true;
+    }
+
     private Product GetRequired(string id) =>
-        _store.GetById(id) ?? throw new InvalidOperationException($"Немає запису з id={id}.");
+        _store.GetById(id) ?? throw new DomainException($"Немає запису з id={id}.");
 }

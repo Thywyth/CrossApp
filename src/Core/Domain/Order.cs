@@ -45,7 +45,7 @@ public sealed class Order
             throw new ArgumentOutOfRangeException(nameof(price), price, "Ціна не може бути від'ємною");
 
         if (Status != OrderStatus.Draft)
-            throw new InvalidOperationException($"Замовлення {Id} у стані {Status}, рядки додавати не можна");
+            throw new DomainException($"Замовлення {Id} у стані {Status}, рядки додавати не можна");
 
         _lines.Add(new OrderLine(sku.Trim().ToUpperInvariant(), name?.Trim() ?? string.Empty, price, quantity));
     }
@@ -55,7 +55,7 @@ public sealed class Order
         EnsureTransition(OrderStatus.Confirmed);
 
         if (_lines.Count == 0)
-            throw new InvalidOperationException($"Не можна підтвердити порожнє замовлення {Id}");
+            throw new DomainException($"Не можна підтвердити порожнє замовлення {Id}");
 
         Status = OrderStatus.Confirmed;
     }
@@ -78,7 +78,7 @@ public sealed class Order
         };
 
         if (!allowed)
-            throw new InvalidOperationException($"Недопустимий перехід стану замовлення {Id}: {Status} -> {target}");
+            throw new DomainException($"Недопустимий перехід стану замовлення {Id}: {Status} -> {target}");
     }
 
     public override string ToString() => $"Замовлення {Id} (клієнт {CustomerId}) — {Status}, рядків: {_lines.Count}, сума: {Total:F2} грн";

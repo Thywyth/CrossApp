@@ -20,8 +20,11 @@ if (args.Contains("--info") || args.Contains("--env"))
 string? command = args.FirstOrDefault(a => !a.StartsWith("--"));
 bool isReport = command is not null && command.StartsWith("report", StringComparison.OrdinalIgnoreCase);
 
-// ЛР6 (без аргументів), ЛР5 (--lab5), ЛР7 (report-*): сервісний шар; --file / --cache / --factory / --empty обирають сховище
-if (args.Length == 0 || isReport || args.Contains("--lab5") || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
+// ЛР8: асинхронний імпорт — import [шлях] або import-big; прапорці --timeout <мс>, --stream, --file
+bool isImport = command is "import" or "import-big";
+
+// ЛР6 (без аргументів), ЛР5 (--lab5), ЛР7 (report-*), ЛР8 (import): сервісний шар; --file / --cache / --factory / --empty обирають сховище
+if (args.Length == 0 || isReport || isImport || args.Contains("--lab5") || args.Contains("--file") || args.Contains("--cache") || args.Contains("--factory"))
 {
     // ===== Composition root: єдине місце, де створюються конкретні класи і зв'язуються між собою =====
     bool useFile = args.Contains("--file");
@@ -36,8 +39,8 @@ if (args.Length == 0 || isReport || args.Contains("--lab5") || args.Contains("--
     {
         store = useFile
             ? new FileCatalogStore(dataPath)
-            : args.Contains("--empty")
-                ? new InMemoryCatalogStore()                     // ЛР7: порожнє джерело для перевірки звітів
+            : args.Contains("--empty") || isImport
+                ? new InMemoryCatalogStore()                     // ЛР7: порожнє джерело; ЛР8: імпорт у порожнє сховище
                 : new InMemoryCatalogStore(SampleData.Products());
 
         if (args.Contains("--cache"))
@@ -50,6 +53,11 @@ if (args.Length == 0 || isReport || args.Contains("--lab5") || args.Contains("--
     {
         RunReport(command!, service);
         return 0;
+    }
+
+    if (isImport)
+    {
+        return await RunImportAsync(service, command!, args);   // top-level await: Main стає async Task<int>
     }
 
     if (args.Contains("--lab5"))
@@ -358,6 +366,135 @@ static int RunConversionDemo(string path)
     Console.WriteLine(new string('-', 68));
     Console.WriteLine($"[СТАТИСТИКА КОНВЕРТАЦІЇ] Сутностей: {products.Count} | Помилок імпорту: {importErrorCount} | Порушень інваріантів: {errors.Count - importErrorCount}");
     return 0;
+}
+
+// ЛР8: асинхронний імпорт з Ctrl+C, таймаутом і роздільною обробкою скасування, доменних і технічних помилок.
+// Ланцюжок токена: cts.Token (Cli) -> service.ImportAsync -> importer.LoadAsync -> DeserializeAsync
+static async Task<int> RunImportAsync(CatalogService service, string command, string[] args)
+{
+    // Позиційні аргументи (без прапорців "--…" і без значення після --timeout): [0] — команда, [1] — шлях
+    var positional = new List<string>();
+    int? timeoutMs = null;
+    for (int i = 0; i < args.Length; i++)
+    {
+        if (args[i] == "--timeout" && i + 1 < args.Length && int.TryParse(args[i + 1], out int ms))
+        {
+            timeoutMs = ms;
+            i++;
+        }
+        else if (!args[i].StartsWith("--"))
+        {
+            positional.Add(args[i]);
+        }
+    }
+
+    bool stream = args.Contains("--stream");
+    string path = command == "import-big"
+        ? Path.Combine(AppContext.BaseDirectory, "data", "big.json")
+        : positional.Count > 1 ? positional[1] : Path.Combine("data", "import.json");
+
+    using var cts = new CancellationTokenSource();
+    ConsoleCancelEventHandler onCancelKey = (_, e) =>
+    {
+        e.Cancel = true;   // не завершувати процес — лише подати сигнал скасування
+        cts.Cancel();
+    };
+    Console.CancelKeyPress += onCancelKey;
+
+    int events = 0;
+    service.Changed += (_, _) => events++;
+    var importer = new JsonCatalogImporter();
+    var progress = new ConsoleProgress();
+
+    try
+    {
+        if (command == "import-big" && !File.Exists(path))
+        {
+            Console.WriteLine($"Генерую великий файл для демонстрації скасування: {path}");
+            await GenerateBigFileAsync(path, 1_000_000, cts.Token);
+        }
+
+        Console.WriteLine($"=== ЛР8: асинхронний імпорт {Path.GetFullPath(path)} ===");
+        Console.WriteLine(stream
+            ? "Режим: потоковий (IAsyncEnumerable + await foreach)"
+            : timeoutMs is int t ? $"Режим: зі списку, таймаут {t} мс (зв'язані токени)" : "Режим: зі списку");
+        Console.WriteLine("Ctrl+C — скасувати імпорт");
+
+        int added;
+        if (stream)
+        {
+            if (timeoutMs is int streamTimeout)
+            {
+                cts.CancelAfter(streamTimeout);   // таймаут через сам CancellationTokenSource
+            }
+            added = await service.ImportStreamAsync(importer, path, cts.Token);
+        }
+        else if (timeoutMs is int ms)
+        {
+            added = await service.ImportWithTimeoutAsync(importer, path, TimeSpan.FromMilliseconds(ms), cts.Token, progress);
+        }
+        else
+        {
+            added = await service.ImportAsync(importer, path, cts.Token, progress);
+        }
+
+        progress.Finish();
+        Console.WriteLine($"Імпортовано записів: {added}");
+        Console.WriteLine($"Подій Added: {events}; записів у сховищі: {service.All().Count}");
+        return 0;
+    }
+    // Порядок важливий: скасування — очікувана ситуація, а не збій, тому воно обробляється першим
+    catch (OperationCanceledException)
+    {
+        progress.Finish();
+        Console.WriteLine("Імпорт скасовано.");
+        Console.WriteLine($"До скасування додано записів: {events}");
+        return 2;
+    }
+    catch (TimeoutException ex)
+    {
+        progress.Finish();
+        Console.WriteLine($"Імпорт скасовано: {ex.Message}");
+        Console.WriteLine($"До скасування додано записів: {events}");
+        return 2;
+    }
+    catch (DomainException ex)
+    {
+        progress.Finish();
+        Console.WriteLine($"Дані відхилено: {ex.Message}");
+        return 1;
+    }
+    catch (FileNotFoundException)
+    {
+        Console.WriteLine($"Файл не знайдено: {Path.GetFullPath(path)}");
+        return 1;
+    }
+    catch (System.Text.Json.JsonException ex)
+    {
+        progress.Finish();
+        Console.WriteLine($"Файл не є коректним JSON: {ex.Message}");
+        return 1;
+    }
+    finally
+    {
+        Console.CancelKeyPress -= onCancelKey;   // обробник не має пережити cts
+    }
+}
+
+// Великий JSON для демонстрації Ctrl+C і таймауту: записується асинхронно, з тим самим токеном
+static async Task GenerateBigFileAsync(string path, int count, CancellationToken ct)
+{
+    Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+    try
+    {
+        await using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None, 4096, useAsync: true);
+        await System.Text.Json.JsonSerializer.SerializeAsync(file, SampleData.Generate(count).Select(p => p.ToDto()), cancellationToken: ct);
+    }
+    catch (OperationCanceledException)
+    {
+        File.Delete(path);   // недописаний файл не залишаємо
+        throw;
+    }
 }
 
 // ЛР7: підкоманди звітів. Тут лише виклики ReportService і вивід — жодних Where / GroupBy

@@ -54,7 +54,7 @@ public sealed class Warehouse
     internal void EnsureNotPlaced(Product product)
     {
         if (_products.Any(p => p.Sku == product.Sku))
-            throw new InvalidOperationException($"Товар [{product.Sku}] вже розміщено на складі {Id}");
+            throw new DomainException($"Товар [{product.Sku}] вже розміщено на складі {Id}");
     }
 
     public WarehouseDto ToDto() => new(Id, Name, Location, Capacity);

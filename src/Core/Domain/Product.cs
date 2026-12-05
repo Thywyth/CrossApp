@@ -104,7 +104,7 @@ public sealed class Product
         EnsureActive("видача");
 
         if (amount > _quantity)
-            throw new InvalidOperationException($"Не можна видати {amount} {Unit}: поточний залишок товару [{Sku}] становить {_quantity} {Unit}");
+            throw new DomainException($"Не можна видати {amount} {Unit}: поточний залишок товару [{Sku}] становить {_quantity} {Unit}");
 
         _quantity -= amount;
     }
@@ -122,7 +122,7 @@ public sealed class Product
     public void Discontinue()
     {
         if (_quantity > 0)
-            throw new InvalidOperationException($"Не можна зняти з обліку товар [{Sku}]: на складі ще {_quantity} {Unit}");
+            throw new DomainException($"Не можна зняти з обліку товар [{Sku}]: на складі ще {_quantity} {Unit}");
 
         ChangeState(ProductState.Discontinued);
     }
@@ -138,7 +138,7 @@ public sealed class Product
         };
 
         if (!allowed)
-            throw new InvalidOperationException($"Недопустимий перехід стану товару [{Sku}]: {State} -> {target}");
+            throw new DomainException($"Недопустимий перехід стану товару [{Sku}]: {State} -> {target}");
 
         State = target;
     }
@@ -146,7 +146,7 @@ public sealed class Product
     private void EnsureActive(string operation)
     {
         if (State != ProductState.Active)
-            throw new InvalidOperationException($"Операція «{operation}» неможлива: товар [{Sku}] у стані {State}");
+            throw new DomainException($"Операція «{operation}» неможлива: товар [{Sku}] у стані {State}");
     }
 
     public override string ToString() => $"{Id} [{Sku}] {Name} — {Quantity} {Unit} (Статус: {Status})";

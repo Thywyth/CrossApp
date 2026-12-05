@@ -20,7 +20,7 @@ public sealed class InMemoryCatalogStore(IEnumerable<Product>? seed = null) : IC
 
         // Унікальність id — правило набору записів, тому його перевіряє сховище, а не сутність
         if (_items.ContainsKey(item.Id))
-            throw new InvalidOperationException($"Запис з id={item.Id} уже існує.");
+            throw new DomainException($"Запис з id={item.Id} уже існує.");
 
         _items.Add(item.Id, item);
     }

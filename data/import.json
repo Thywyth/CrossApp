@@ -1,0 +1,138 @@
+[
+  {
+    "Id": "I-001",
+    "Sku": "SKU-201",
+    "Name": "Сметана 20% 350г",
+    "Unit": "шт",
+    "Quantity": 40,
+    "Note": null
+  },
+  {
+    "Id": "I-002",
+    "Sku": "SKU-202",
+    "Name": "Творог 9% 500г",
+    "Unit": "пак",
+    "Quantity": 35,
+    "Note": null
+  },
+  {
+    "Id": "I-003",
+    "Sku": "SKU-203",
+    "Name": "Ряжанка 4% 500г",
+    "Unit": "пак",
+    "Quantity": 28,
+    "Note": null
+  },
+  {
+    "Id": "I-004",
+    "Sku": "SKU-204",
+    "Name": "Сир плавлений 90г",
+    "Unit": "шт",
+    "Quantity": 60,
+    "Note": null
+  },
+  {
+    "Id": "I-005",
+    "Sku": "SKU-205",
+    "Name": "Майонез 67% 300г",
+    "Unit": "шт",
+    "Quantity": 45,
+    "Note": null
+  },
+  {
+    "Id": "I-006",
+    "Sku": "SKU-206",
+    "Name": "Кетчуп томатний 450г",
+    "Unit": "шт",
+    "Quantity": 38,
+    "Note": null
+  },
+  {
+    "Id": "I-007",
+    "Sku": "SKU-207",
+    "Name": "Гірчиця столова 120г",
+    "Unit": "шт",
+    "Quantity": 22,
+    "Note": null
+  },
+  {
+    "Id": "I-008",
+    "Sku": "SKU-208",
+    "Name": "Оцет столовий 9% 0.5л",
+    "Unit": "пляш",
+    "Quantity": 18,
+    "Note": null
+  },
+  {
+    "Id": "I-009",
+    "Sku": "SKU-209",
+    "Name": "Сіль кухонна 1кг",
+    "Unit": "пак",
+    "Quantity": 90,
+    "Note": null
+  },
+  {
+    "Id": "I-010",
+    "Sku": "SKU-210",
+    "Name": "Перець чорний мелений 20г",
+    "Unit": "уп",
+    "Quantity": 55,
+    "Note": null
+  },
+  {
+    "Id": "I-011",
+    "Sku": "SKU-211",
+    "Name": "Пшоно 1кг",
+    "Unit": "пак",
+    "Quantity": 42,
+    "Note": null
+  },
+  {
+    "Id": "I-012",
+    "Sku": "SKU-212",
+    "Name": "Горох колотий 900г",
+    "Unit": "пак",
+    "Quantity": 33,
+    "Note": null
+  },
+  {
+    "Id": "I-013",
+    "Sku": "SKU-213",
+    "Name": "Квасоля біла 500г",
+    "Unit": "пак",
+    "Quantity": 27,
+    "Note": null
+  },
+  {
+    "Id": "I-014",
+    "Sku": "SKU-214",
+    "Name": "Морква свіжа",
+    "Unit": "кг",
+    "Quantity": 120,
+    "Note": null
+  },
+  {
+    "Id": "I-015",
+    "Sku": "SKU-215",
+    "Name": "Картопля молода",
+    "Unit": "кг",
+    "Quantity": 400,
+    "Note": null
+  },
+  {
+    "Id": "I-016",
+    "Sku": "SKU-216",
+    "Name": "Капуста білокачанна",
+    "Unit": "кг",
+    "Quantity": 210,
+    "Note": null
+  },
+  {
+    "Id": "I-017",
+    "Sku": "SKU-217",
+    "Name": "Буряк столовий",
+    "Unit": "кг",
+    "Quantity": 95,
+    "Note": null
+  }
+]

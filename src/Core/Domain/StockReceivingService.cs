@@ -29,7 +29,7 @@ public sealed class StockReceivingService
         ArgumentNullException.ThrowIfNull(product);
 
         if (!warehouse.Contains(product))
-            throw new InvalidOperationException($"Товар [{product.Sku}] не розміщено на складі {warehouse.Id}");
+            throw new DomainException($"Товар [{product.Sku}] не розміщено на складі {warehouse.Id}");
 
         EnsureFits(warehouse, amount);
         product.RegisterArrival(amount);
@@ -38,7 +38,7 @@ public sealed class StockReceivingService
     private static void EnsureFits(Warehouse warehouse, int amount)
     {
         if (amount > warehouse.FreeSpace)
-            throw new InvalidOperationException(
+            throw new DomainException(
                 $"Склад {warehouse.Id} переповнено: потрібно місця на {amount}, вільно {warehouse.FreeSpace} з {warehouse.Capacity}");
     }
 }

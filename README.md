@@ -29,15 +29,25 @@ CrossApp/
 ├── data/                    # Тестові набори даних для імпорту
 │   ├── sample.csv           # Базовий CSV-файл (10+ валідних записів, 3 тестові дефекти)
 │   ├── sample.json          # Тестовий JSON-файл товарів
-│   └── mixed.csv            # Поліморфний CSV з префіксами (товари 'P' та склади 'W')
+│   ├── mixed.csv            # Поліморфний CSV з префіксами (товари 'P' та склади 'W')
+│   ├── import.json          # 17 товарів для асинхронного імпорту (ЛР8)
+│   └── import_bad.json      # Імпорт із некоректним записом №3 (ЛР8)
+├── tests/
+│   └── Core.Tests/          # xUnit-тести Core (ЛР8); посилання лише на Core
+│       ├── TestData.cs            # Власний маленький набір даних для тестів
+│       ├── CatalogServiceTests.cs # Інваріанти, DomainException, подія Changed
+│       ├── ReportServiceTests.cs  # Звіти: [Theory], детермінований топ-N, порожнє джерело
+│       └── ImportTests.cs         # Async-імпорт: скасування, таймаут, прогрес, потік, зіпсований файл
 └── src/
     ├── Core/                # Бібліотека класів (.NET Class Library)
     │   ├── Core.csproj      # Конфігурація (multi-targeting: net8.0;net10.0)
     │   ├── EnvironmentInfo.cs # Збір системних параметрів середовища
+    │   ├── DomainException.cs # Виняток порушення бізнес-правила (ЛР8)
     │   ├── SampleData.cs    # 20 товарів, переміщення і генератор 100 000 записів (ЛР5, ЛР7)
     │   │
     │   ├── Abstractions/    # Контракти (ЛР5)
     │   │   ├── ICatalogStore.cs # Інтерфейс сховища: List / GetById / Add / Update / Remove
+    │   │   ├── ICatalogImporter.cs # Асинхронний контракт імпорту: LoadAsync / StreamAsync (ЛР8)
     │   │   └── INotificationSink.cs # Приймач сповіщень (ЛР6, дод. завдання 1)
     │   │
     │   ├── Events/          # Доменні події (ЛР6)
@@ -55,6 +65,7 @@ CrossApp/
     │   ├── Storage/         # Реалізації сховища (ЛР5)
     │   │   ├── InMemoryCatalogStore.cs # Словник у пам'яті
     │   │   ├── FileCatalogStore.cs     # JSON-файл (кеш + запис після кожної зміни)
+    │   │   ├── JsonCatalogImporter.cs  # Async-імпорт JSON: FileStream(useAsync), DeserializeAsync (ЛР8)
     │   │   └── CachingCatalogStore.cs  # Декоратор-кеш над іншим сховищем (дод. завдання 1)
     │   │
     │   ├── Services/        # Сервісний шар (ЛР5)
@@ -82,6 +93,7 @@ CrossApp/
     └── Cli/                 # Консольний застосунок (.NET Console Executable)
         ├── Cli.csproj       # Має ProjectReference на Core
         ├── StoreFactory.cs  # Фабрика сховища StoreFactory.Create(args) (ЛР5, дод. завдання 3)
+        ├── ConsoleProgress.cs # IProgress<int> — відсотки імпорту в консолі (ЛР8, дод. завдання 3)
         ├── Notifications/   # ЛР6: формат рядка журналу і приймачі сповіщень
         │   ├── ChangeLog.cs   # Спільний формат рядка події
         │   ├── ConsoleSink.cs # INotificationSink → консоль (дод. завдання 1)
@@ -118,6 +130,16 @@ dotnet build src/Core/Core.csproj
 ### Сценарії запуску застосунку
 
 ```bash
+# ЛР8: unit-тести Core
+dotnet test
+
+# ЛР8: асинхронний імпорт (у порожнє сховище в пам'яті; з --file — у файлове сховище)
+dotnet run --project src/Cli -- import                          # data/import.json → «Імпортовано записів: 17»
+dotnet run --project src/Cli -- import data/import_bad.json     # «Дані відхилено: Запис 3: …»
+dotnet run --project src/Cli -- import-big                      # 1 000 000 записів; натисніть Ctrl+C → «Імпорт скасовано.»
+dotnet run --project src/Cli -- import-big --timeout 2000       # таймаут (зв'язані токени) → «Імпорт скасовано: …»
+dotnet run --project src/Cli -- import-big --stream --timeout 300   # потоковий імпорт, скасування посеред файлу
+
 # ЛР7: звіти через LINQ (прапорці --file і --empty обирають джерело, назвою звіту не вважаються)
 dotnet run --project src/Cli -- report-top        # топ-5 за залишком
 dotnet run --project src/Cli -- report-low        # дефіцит: залишок < 10
@@ -361,3 +383,49 @@ dotnet run --project src/Cli -- --info
 | Сортування **до** фільтра | ≈ 46 мс |
 
 `ToList` у середині ланцюжка тут майже нічого не коштує, бо після `Where` лишається лише ~10 % елементів, але й нічого не дає — це зайві копії. У 10 разів повільніше, коли сортування стоїть перед `Where`: `OrderBy` буферизує й сортує всі 100 000 елементів замість ~10 000.
+
+---
+
+## 11. async/await, скасування, доменні винятки, unit-тести (ЛР8)
+
+### Що стало асинхронним
+- **Імпорт каталогу з файлу** — `ICatalogImporter.LoadAsync` / `StreamAsync` (`JsonCatalogImporter`) і `CatalogService.ImportAsync`. Це тривала операція введення-виведення: справжнє асинхронне читання через `FileStream(..., useAsync: true)` і `JsonSerializer.DeserializeAsync`, без `Task.Run`.
+- **Точка входу Cli** — top-level `await`, тож `Main` стала `async Task<int>`; `.Result` і `.Wait()` у розв'язку немає.
+- **Синхронними лишились** операції над даними в пам'яті (`Add`, `Receive`, `Issue`, звіти ЛР7) і `ICatalogStore` тижня 5 — вони не чекають на диск чи мережу; асинхронне сховище з'явиться разом з EF Core (`ToListAsync`, `SaveChangesAsync`) на тижні 11.
+
+### Скасування
+Ланцюжок токена: `CancellationTokenSource` у Cli → `service.ImportAsync(..., cts.Token)` → `importer.LoadAsync(path, ct)` → `DeserializeAsync(..., ct)`; у циклах — `ct.ThrowIfCancellationRequested()`. Cli ловить `OperationCanceledException` **першим** catch і друкує «Імпорт скасовано.», без stack trace.
+
+**Як перевірити скасування:**
+1. `dotnet run --project src/Cli -- import-big` (перший запуск генерує `bin/Debug/net10.0/data/big.json` на 1 000 000 записів), під час прогресу натиснути **Ctrl+C** → `Імпорт скасовано.`
+2. `dotnet run --project src/Cli -- import-big --timeout 2000` → `Імпорт скасовано: Імпорт не завершився за 2000 мс.`
+3. Тести `ImportAsync_WhenAlreadyCancelled_Throws`, `ImportWithTimeout_*`.
+
+### DomainException і ArgumentException
+- **`DomainException`** (`src/Core/DomainException.cs`) — порушення бізнес-правила, коли самі аргументи коректні: видача понад залишок (`Product.Issue`), недопустимий перехід стану, дубль id у сховищі, прихід для неіснуючого товару, некоректний запис в імпортованому файлі («Запис 3: …», початковий виняток збережено в `InnerException`).
+- **`ArgumentException` / `ArgumentOutOfRangeException`** — некоректний аргумент методу: порожній SKU, від'ємна кількість у `RegisterArrival`.
+- **Технічні** `FileNotFoundException`, `JsonException` не маскуються під доменні — Cli обробляє їх окремими catch.
+
+### Тести
+`dotnet test` → **18 тестів** (xUnit), `Passed!  - Failed: 0`. Проєкт `tests/Core.Tests` посилається лише на `Core`. Сховище — `InMemoryCatalogStore`, дані — власний `TestData.Items()`; лише два тести пишуть тимчасовий файл у `Path.GetTempPath()` і видаляють його у `finally`.
+
+| Тест | Що перевіряє |
+|---|---|
+| `Receive_WithNegativeQuantity_Throws_AndKeepsState` | інваріант: виняток і незмінний залишок |
+| `Add_RaisesChangedExactlyOnce` | рівно одна подія `Added` |
+| `Issue_MoreThanStock_ThrowsDomainException_AndRaisesNoEvent` | бізнес-правило → `DomainException`, подій немає |
+| `Receive_UnknownId_ThrowsDomainException`, `Issue_RaisesIssuedWithNegativeDelta` | помилка відсутнього запису; дані події |
+| `LowStock_CountsOnlyBelowThreshold` (`[Theory]` × 3) | звіт на кількох порогах |
+| `TopByQuantity_IsDeterministic`, `Totals_OnEmptySource_ReturnsZeros`, `ByUnit_GroupsAndSums` | топ-N з другим ключем; порожнє джерело; групування |
+| `ImportAsync_WhenAlreadyCancelled_Throws` | скасований токен → `OperationCanceledException` |
+| `ImportAsync_InvalidRecord_ThrowsDomainException` | тимчасовий файл із зіпсованим записом |
+| `ImportAsync_AddsItems_RaisesEvents_AndIsIdempotent` | події для кожного запису; повторний імпорт додає 0 |
+| `ImportAsync_ReportsProgressUpTo100` | `IProgress<int>`: 20, 40, 60, 80, 100 |
+| `ImportWithTimeout_WhenTimeoutFires_ThrowsTimeoutException`, `..._WhenUserCancels_ThrowsOperationCanceled` | зв'язані токени: відрізняють таймаут від користувача |
+| `ImportStreamAsync_ReadsAllRecords` | `IAsyncEnumerable` + `await foreach` |
+
+### Додаткові завдання ЛР8
+1. **`IAsyncEnumerable<Product>`** — `JsonCatalogImporter.StreamAsync` з `[EnumeratorCancellation]` і `JsonSerializer.DeserializeAsyncEnumerable`; `CatalogService.ImportStreamAsync` використовує `await foreach … WithCancellation(ct)`. Прапорець `--stream`.
+2. **Зв'язані токени** — `CatalogService.ImportWithTimeoutAsync`: `CreateLinkedTokenSource(userToken, timeoutToken)`; якщо спрацював таймаут, кидається `TimeoutException` (з `OperationCanceledException` у `InnerException`). Тест доводить, що це саме таймаут: токен користувача не скасований.
+3. **`IProgress<int>`** — `ImportAsync(..., progress)` звітує про зміну відсотка; `ConsoleProgress` у Cli малює `Прогрес: 47% [#########           ]`.
+4. **Покриття:** `dotnet test --collect:"XPlat Code Coverage"` → Core **28 %** рядків загалом. Ключова логіка тижнів 5–8 покрита добре: `CatalogService` 78 %, `JsonCatalogImporter` 94 %, `InMemoryCatalogStore` 88 %, `EnumerableExtensions` 100 %. Не покриті імпортери CSV тижня 3, агрегати `Order` / `Warehouse` тижня 4, `FileCatalogStore`, `CachingCatalogStore`, `EnvironmentInfo`, генератор `SampleData` і `ReportBenchmark` — це демонстраційний код попередніх тижнів або код, що працює з реальним диском і перевірявся запуском Cli; для мети цього тижня (сервіс, події, звіти, async-імпорт) це прийнятно.
