@@ -1,4 +1,5 @@
-using Api.Contracts;
+using Api.Mapping;
+using CrossApp.Contracts;
 using Api.Validation;
 using Core.Abstractions;
 using Core.Reports;
@@ -17,25 +18,36 @@ public static class ProductEndpoints
     {
         var group = app.MapGroup("/api/products").WithTags("Products");
 
-        // GET /api/products?page=1&pageSize=20&search=… — список (додаткове завдання 1: пагінація і пошук)
+        // GET /api/products?page=1&pageSize=20&search=…&sort=… — список (тиждень 10: пагінація і пошук;
+        // тиждень 12, додаткове завдання 2: сортування на боці Api — sku, name, quantity; мінус спереду — за спаданням)
         group.MapGet("/", Results<Ok<PagedResult<ProductDto>>, ValidationProblem>
-            (ICatalogStore store, int page = 1, int pageSize = 20, string? search = null) =>
+            (ICatalogStore store, int page = 1, int pageSize = 20, string? search = null, string? sort = null) =>
             {
                 var errors = new Dictionary<string, string[]>();
                 if (page < 1) errors["page"] = ["Номер сторінки — від 1."];
                 if (pageSize is < 1 or > 100) errors["pageSize"] = ["Розмір сторінки — від 1 до 100."];
+                var key = (sort ?? "id").TrimStart('-').ToLowerInvariant();
+                if (key is not ("id" or "sku" or "name" or "quantity"))
+                    errors["sort"] = ["Сортування: id, sku, name або quantity (мінус спереду — за спаданням)."];
                 if (errors.Count > 0) return TypedResults.ValidationProblem(errors);
 
                 var filtered = store.List()
                     .Where(p => string.IsNullOrWhiteSpace(search)
                                 || p.Name.Contains(search, StringComparison.OrdinalIgnoreCase)
-                                || p.Sku.Contains(search, StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(p => p.Id, StringComparer.Ordinal)   // стабільний порядок — сторінки не «перемішуються»
-                    .ToList();
-                var items = filtered.Skip((page - 1) * pageSize).Take(pageSize).Select(p => p.ToContract()).ToList();
-                return TypedResults.Ok(new PagedResult<ProductDto>(items, filtered.Count, page, pageSize));
+                                || p.Sku.Contains(search, StringComparison.OrdinalIgnoreCase));
+                var descending = sort?.StartsWith('-') == true;
+                var sorted = key switch
+                {
+                    "sku" => descending ? filtered.OrderByDescending(p => p.Sku, StringComparer.Ordinal) : filtered.OrderBy(p => p.Sku, StringComparer.Ordinal),
+                    "name" => descending ? filtered.OrderByDescending(p => p.Name, StringComparer.CurrentCulture) : filtered.OrderBy(p => p.Name, StringComparer.CurrentCulture),
+                    "quantity" => descending ? filtered.OrderByDescending(p => p.Quantity) : filtered.OrderBy(p => p.Quantity),
+                    _ => descending ? filtered.OrderByDescending(p => p.Id, StringComparer.Ordinal) : filtered.OrderBy(p => p.Id, StringComparer.Ordinal)
+                };
+                var all = sorted.ThenBy(p => p.Id, StringComparer.Ordinal).ToList();   // другий ключ — стабільний порядок сторінок
+                var items = all.Skip((page - 1) * pageSize).Take(pageSize).Select(p => p.ToContract()).ToList();
+                return TypedResults.Ok(new PagedResult<ProductDto>(items, all.Count, page, pageSize));
             })
-            .WithSummary("Список товарів з пагінацією і пошуком за назвою або SKU");
+            .WithSummary("Список товарів: пагінація, пошук за назвою або SKU, сортування");
 
         // GET /api/products/low-stock?threshold=5 — варіант «Склад»: дефіцит (звіт тижня 7)
         group.MapGet("/low-stock", Results<Ok<IReadOnlyList<StockLine>>, ValidationProblem>

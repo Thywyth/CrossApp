@@ -247,6 +247,39 @@ public class ProductApiTests
         Assert.Equal(new[] { 15, 5 }, batches.Select(b => b.Amount));
     }
 
+    // ===== Тиждень 12 =====
+
+    [Fact]   // CORS: заголовок дозволу отримує лише origin Web з конфігурації (Cors:WebOrigin)
+    public async Task Cors_AllowsOnlyWebOrigin()
+    {
+        using var api = new ApiFactory();
+        using var client = api.CreateClient();
+
+        using var allowed = new HttpRequestMessage(HttpMethod.Get, "/api/products/P-001");
+        allowed.Headers.Add("Origin", "http://localhost:5090");
+        using var other = new HttpRequestMessage(HttpMethod.Get, "/api/products/P-001");
+        other.Headers.Add("Origin", "http://evil.example");
+
+        var okResponse = await client.SendAsync(allowed);
+        var otherResponse = await client.SendAsync(other);
+
+        Assert.Equal("http://localhost:5090", okResponse.Headers.GetValues("Access-Control-Allow-Origin").Single());
+        Assert.False(otherResponse.Headers.Contains("Access-Control-Allow-Origin"));
+    }
+
+    [Fact]   // додаткове завдання 2 тижня 12: сортування на боці Api
+    public async Task GetList_SortsByQuantityDescending()
+    {
+        using var api = new ApiFactory();
+        using var client = api.CreateClient();
+
+        var page = await client.GetFromJsonAsync<PageResponse>("/api/products?pageSize=3&sort=-quantity");
+        var bad = await client.GetAsync("/api/products?sort=price");
+
+        Assert.Equal(new[] { 350, 300, 240 }, page!.Items.Select(i => i.Quantity));
+        Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
+    }
+
     private sealed record PageResponse(List<ProductResponse> Items, int Total, int Page, int PageSize);
 
     // Сховище, що завжди падає: імітує неочікувану технічну помилку з чутливим текстом

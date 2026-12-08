@@ -39,13 +39,27 @@ CrossApp/
 │   │   ├── ReportServiceTests.cs  # Звіти: [Theory], детермінований топ-N, порожнє джерело
 │   │   ├── ImportTests.cs         # Async-імпорт: скасування, таймаут, прогрес, потік, зіпсований файл
 │   │   └── StorageTests.cs        # Шляхи з конфігурації, атомарний JSON (ЛР9)
-│   └── Api.Tests/           # Інтеграційні тести Api на WebApplicationFactory (ЛР10, дод. завдання 4)
-│       └── ProductApiTests.cs
+│   ├── Api.Tests/           # Інтеграційні тести Api на WebApplicationFactory (ЛР10, дод. завдання 4)
+│   │   └── ProductApiTests.cs
+│   └── Web.Tests/           # Тести клієнта Api з Web: 400 / 404 / 409 / недоступний Api (ЛР12)
+│       └── ProductsApiClientTests.cs
+├── docs/web-products.png    # Скріншот сторінки товарів (ЛР12)
 └── src/
+    ├── Contracts/           # ЛР12, дод. завдання 3: спільні DTO для Api і Web (без залежностей)
+    │                        # ProductDto, SaveProductRequest, StockChangeRequest, PagedResult<T>, BatchDto
+    │
+    ├── Web/                 # ЛР12: Blazor Web App (Interactive Server) — клієнт Api; посилання лише на Contracts
+    │   ├── Program.cs       # AddHttpClient<ProductsApiClient> з Api:BaseUrl
+    │   ├── appsettings.json # Api:BaseUrl, Ui:LowStockThreshold
+    │   ├── Contracts/       # ProductModel (форма, DataAnnotations), ApiResult
+    │   ├── Services/ProductsApiClient.cs # Типізований HttpClient: список, пошук, CRUD, обробка помилок
+    │   ├── Components/Pages/Products.razor    # /products — таблиця, пошук, сортування, видалення
+    │   └── Components/Pages/ProductEdit.razor # /products/new і /products/{id} — форма
+    │
     ├── Api/                 # HTTP API на Minimal API (ЛР10); посилання на Core та Infrastructure (ЛР11)
     │   ├── Program.cs       # DI, ProblemDetails, обробник винятків, OpenAPI + Scalar (лише Development)
     │   ├── Api.http         # Готові запити: повний цикл create-read-update-delete і помилки
-    │   ├── Contracts/       # HTTP-контракт: ProductDto, SaveProductRequest, StockChangeRequest, PagedResult
+    │   ├── Mapping/         # Product → ProductDto (самі DTO з ЛР12 — у src/Contracts)
     │   ├── Endpoints/ProductEndpoints.cs # Маршрути /api/products
     │   ├── Validation/      # FluentValidation-валідатори і фільтр ValidationFilter<T> (дод. завдання 2)
     │   ├── Errors/ApiExceptionHandler.cs # DomainException → 409, кривий JSON → 400 (дод. завдання 3)
@@ -154,6 +168,10 @@ dotnet build src/Core/Core.csproj
 ### Сценарії запуску застосунку
 
 ```bash
+# ЛР12: Blazor-клієнт — два процеси в двох терміналах
+dotnet run --project src/Api --urls http://localhost:5080     # термінал 1: Api
+dotnet run --project src/Web --urls http://localhost:5090     # термінал 2: Web → http://localhost:5090/products
+
 # ЛР11: міграції бази SQLite (src/Api/data/app.db)
 dotnet tool install --global dotnet-ef --version "10.*"      # один раз на машину
 dotnet ef database update --project src/Infrastructure --startup-project src/Api
@@ -620,3 +638,51 @@ curl -s http://localhost:5080/api/products/91c9c21a     # запис на міс
 Переглянути таблиці: DB Browser for SQLite / розширення «SQLite Viewer» у VS Code, або `sqlite3 src/Api/data/app.db ".tables"` → `Batches  Products  __EFMigrationsHistory  …`.
 
 **Тести:** `tests/Api.Tests` (12 тестів) запускають Api на окремому тимчасовому файлі SQLite на кожен тест (`ConnectionStrings:AppDb` перекривається), тому робоча `app.db` не змінюється; додано тести збереження після «перезапуску», 409 на повторний артикул і запису партії при приході.
+
+---
+
+## 15. Blazor-клієнт до власного API (ЛР12)
+
+`src/Web` — **Blazor Web App** у режимі **Interactive Server** (`dotnet new blazor --interactivity Server --all-interactive`; режим задано глобально в `Components/App.razor`: `<Routes @rendermode="InteractiveServer" />`).
+
+**Де виконується код:** C#-код компонентів працює **на сервері Web** (процес на порту 5090). Браузер отримує лише HTML і оновлення інтерфейсу через з'єднання **SignalR**; кліки й введення йдуть тим самим з'єднанням на сервер. Запити до Api робить `ProductsApiClient` на сервері Web (server-to-server), тому браузер з Api напряму не спілкується. Web не має посилання на Infrastructure і не знає рядка підключення — лише базову адресу Api, маршрути і формат JSON.
+
+![Сторінка товарів](docs/web-products.png)
+
+### Запуск
+```bash
+dotnet run --project src/Api --urls http://localhost:5080     # термінал 1 — «Now listening on: http://localhost:5080»
+dotnet run --project src/Web --urls http://localhost:5090     # термінал 2 — «Now listening on: http://localhost:5090»
+# браузер: http://localhost:5090/products
+```
+
+### Ключі конфігурації
+| Проєкт | Ключ | Значення | Призначення |
+|---|---|---|---|
+| Web | `Api:BaseUrl` | `http://localhost:5080` | базова адреса Api для `AddHttpClient<ProductsApiClient>` (у `.razor` адрес немає) |
+| Web | `Ui:LowStockThreshold` | `10` | рядки з меншим залишком підсвічуються |
+| Api | `Cors:WebOrigin` | `http://localhost:5090` | origin, якому дозволено браузерні запити (CORS) |
+
+Змінні середовища: `Api__BaseUrl`, `Cors__WebOrigin` (наприклад, для розгортання на тижні 14).
+
+### Сторінки
+| Сторінка | Маршрут UI | Виклик Api | Відповіді |
+|---|---|---|---|
+| Список товарів | `/products` | `GET /api/products?page=1&pageSize=100&sort=…&search=…` | 200; Api недоступний → повідомлення |
+| Новий товар | `/products/new` | `POST /api/products` | 201 → список; 400 → помилки біля полів; 409 → загальне повідомлення |
+| Редагування | `/products/{id}` | `GET /api/products/{id}`, `PUT /api/products/{id}` | 200; 404 → «не знайдено»; 400; 409 |
+| Видалення (у списку) | `/products` | `DELETE /api/products/{id}` | 204 → список оновлюється; 404 |
+
+### CORS
+`AddCors` + `UseCors("web")` у `src/Api/Program.cs` дозволяють origin `http://localhost:5090`. Для нашого Interactive Server CORS **не потрібен** — запити до Api робить сервер Web, а не браузер. Політика потрібна, якщо Web стане **Blazor WebAssembly** (HttpClient у браузері) або з'явиться інший браузерний клієнт: без `Access-Control-Allow-Origin` браузер **заблокує читання відповіді** скрипту зі сторінки іншого origin. Scalar працює без CORS, бо відкривається з того самого origin, що й Api.
+
+### Валідація
+`ProductModel` з DataAnnotations перевіряє форму в браузері (зручність користувача). Сервер усе одно перевіряє дані (FluentValidation + домен): помилки 400 з `ValidationProblem` показуються біля полів форми, 409 (наприклад, артикул уже існує) — загальним повідомленням. Перемикач «Перевіряти форму в браузері» на формі дозволяє вимкнути клієнтську перевірку і побачити помилки саме від сервера.
+
+### Додаткові завдання ЛР12
+1. **Видалення з підтвердженням** прямо в рядку таблиці; після видалення список запитується в Api заново — без перезавантаження сторінки.
+2. **Пошук і сортування на боці Api:** `GET /api/products?search=…&sort=sku|name|quantity|-quantity` (некоректний `sort` → 400); UI лише передає параметри.
+3. **Спільний проєкт `src/Contracts`** з DTO для Api і Web. Плюси: один опис JSON-контракту — зміна поля одразу видна обом сторонам ще під час компіляції, немає дублювання. Мінуси: Api і Web зв'язані збіркою — зміна контракту вимагає перезбирати й розгортати обидва; спокуса додати в контракти логіку або залежності. Тому `Contracts` не залежить ні від Core, ні від ASP.NET, мапінг `Product → ProductDto` лишився в Api, а модель форми з DataAnnotations (`ProductModel`) — у Web.
+4. **Скасування запитів:** сторінки тримають `CancellationTokenSource` — новий пошук скасовує попередній запит, а вихід зі сторінки (`Dispose`) скасовує незавершене завантаження.
+
+**Тести:** `tests/Web.Tests` (7) — клієнт Api з підставним `HttpMessageHandler`: розбір списку, 404 → null, 400 → поля, 409 → повідомлення, недоступний Api, PUT без id, скасування. `tests/Api.Tests` +2: CORS і сортування.

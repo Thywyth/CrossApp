@@ -1,0 +1,162 @@
+@page "/products"
+@implements IDisposable
+@inject ProductsApiClient Api
+@inject IConfiguration Config
+
+@* Режим InteractiveServer задано глобально в App.razor (<Routes @rendermode="InteractiveServer" />),
+   тому кнопки й форми цієї сторінки інтерактивні без окремої директиви @rendermode *@
+
+<PageTitle>Товари</PageTitle>
+
+<div class="d-flex flex-wrap align-items-center gap-2 mb-3">
+    <h1 class="me-auto mb-0">Товари</h1>
+    <a class="btn btn-primary" href="products/new">Додати</a>
+</div>
+
+@* Пошук і сортування виконує Api (query-параметри search і sort), а не браузер *@
+<form class="row g-2 mb-3" @onsubmit="LoadAsync" @onsubmit:preventDefault>
+    <div class="col-sm-6 col-md-5">
+        <input class="form-control" placeholder="Пошук за назвою або артикулом" @bind="search" />
+    </div>
+    <div class="col-sm-4 col-md-3">
+        <select class="form-select" @bind="sort" @bind:after="LoadAsync">
+            <option value="sku">Артикул ↑</option>
+            <option value="name">Назва ↑</option>
+            <option value="quantity">Кількість ↑</option>
+            <option value="-quantity">Кількість ↓</option>
+        </select>
+    </div>
+    <div class="col-auto">
+        <button class="btn btn-outline-secondary" type="submit">Знайти</button>
+    </div>
+</form>
+
+@if (message is not null)
+{
+    <div class="alert alert-info">@message</div>
+}
+
+@if (error is not null)
+{
+    <div class="alert alert-danger d-flex align-items-center gap-3">
+        <span>@error</span>
+        <button class="btn btn-sm btn-outline-danger ms-auto" @onclick="LoadAsync">Спробувати ще раз</button>
+    </div>
+}
+else if (items is null)
+{
+    <p><em>Завантаження…</em></p>
+}
+else if (items.Count == 0)
+{
+    <p>@(string.IsNullOrWhiteSpace(search) ? "Записів ще немає." : "За цим запитом нічого не знайдено.")</p>
+}
+else
+{
+    <table class="table table-hover align-middle">
+        <thead>
+            <tr>
+                <th>Артикул</th>
+                <th>Назва</th>
+                <th class="text-end">К-сть</th>
+                <th>Од.</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in items)
+            {
+                <tr class="@(item.Quantity < lowStockThreshold ? "table-warning" : null)">
+                    <td>@item.Sku</td>
+                    <td>
+                        @item.Name
+                        @if (item.Quantity < lowStockThreshold)
+                        {
+                            <span class="badge text-bg-warning ms-1">мало</span>
+                        }
+                    </td>
+                    <td class="text-end">@item.Quantity</td>
+                    <td>@item.Unit</td>
+                    <td class="text-end text-nowrap">
+                        @if (pendingDelete == item.Id)
+                        {
+                            @* Додаткове завдання 1: підтвердження видалення прямо в рядку *@
+                            <span class="me-2">Видалити «@item.Name»?</span>
+                            <button class="btn btn-sm btn-danger" disabled="@busy" @onclick="() => DeleteAsync(item)">Так</button>
+                            <button class="btn btn-sm btn-outline-secondary" disabled="@busy" @onclick="() => pendingDelete = null">Ні</button>
+                        }
+                        else
+                        {
+                            <a class="btn btn-sm btn-outline-primary" href="@($"products/{item.Id}")">Редагувати</a>
+                            <button class="btn btn-sm btn-outline-danger" @onclick="() => pendingDelete = item.Id">Видалити</button>
+                        }
+                    </td>
+                </tr>
+            }
+        </tbody>
+    </table>
+    <p class="text-muted small">Показано @items.Count з @total. Жовтим позначено товари із залишком менше @lowStockThreshold.</p>
+}
+
+@code {
+    private List<ProductDto>? items;
+    private int total;
+    private string? error;
+    private string? message;
+    private string? search;
+    private string sort = "sku";
+    private string? pendingDelete;
+    private bool busy;
+    private int lowStockThreshold;
+
+    // Додаткове завдання 4: кожне нове завантаження скасовує попереднє (швидкий пошук, перехід на іншу сторінку)
+    private CancellationTokenSource? cts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        lowStockThreshold = Config.GetValue("Ui:LowStockThreshold", 10);
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        cts?.Cancel();
+        cts?.Dispose();
+        cts = new CancellationTokenSource();
+        var token = cts.Token;
+
+        error = null;
+        try
+        {
+            var page = await Api.ListAsync(search, sort, token);
+            items = page.Items.ToList();
+            total = page.Total;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // запит застарів — його замінив новіший, нічого показувати не треба
+        }
+        catch (HttpRequestException)
+        {
+            items = null;
+            error = ProductsApiClient.ApiUnavailable;
+        }
+    }
+
+    // Видалення з оновленням списку без перезавантаження сторінки: список просто запитується в Api заново
+    private async Task DeleteAsync(ProductDto item)
+    {
+        busy = true;
+        var result = await Api.DeleteAsync(item.Id);
+        busy = false;
+        pendingDelete = null;
+        message = result.Ok ? $"Товар «{item.Name}» видалено." : result.Message;
+        await LoadAsync();
+    }
+
+    public void Dispose()
+    {
+        cts?.Cancel();   // користувач пішов зі сторінки — незавершений запит до Api більше не потрібен
+        cts?.Dispose();
+    }
+}

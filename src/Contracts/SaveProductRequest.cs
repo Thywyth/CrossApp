@@ -1,4 +1,4 @@
-namespace Api.Contracts;
+namespace CrossApp.Contracts;
 
 // Вхідний DTO для POST і PUT. Валідацію виконує SaveProductRequestValidator (FluentValidation)
 // через фільтр ValidationFilter — до виклику обробника маршруту.

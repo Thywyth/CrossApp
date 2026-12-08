@@ -1,5 +1,5 @@
 using System.Text.Encodings.Web;
-using Api.Contracts;
+using CrossApp.Contracts;
 using Api.Endpoints;
 using Api.Errors;
 using Api.Validation;
@@ -64,6 +64,16 @@ builder.Services.AddScoped(sp =>
 builder.Services.AddSingleton<IValidator<SaveProductRequest>, SaveProductRequestValidator>();
 builder.Services.AddSingleton<IValidator<StockChangeRequest>, StockChangeRequestValidator>();
 
+// ===== Тиждень 12: CORS для браузерних клієнтів =====
+// Дозволяє JavaScript / Blazor WebAssembly зі сторінки Web (інший origin: http://localhost:5090) читати відповіді Api.
+// Наш Web працює в режимі Interactive Server: його HttpClient звертається до Api з сервера, а не з браузера,
+// тому для нього CORS не потрібен — політика потрібна для WASM-версії чи іншого браузерного клієнта.
+var webOrigin = builder.Configuration["Cors:WebOrigin"] ?? "http://localhost:5090";
+builder.Services.AddCors(o => o.AddPolicy("web", p => p
+    .WithOrigins(webOrigin)
+    .AllowAnyHeader()
+    .AllowAnyMethod()));
+
 var app = builder.Build();
 
 // У Development схема БД оновлюється міграціями при старті; у Production — командою dotnet ef database update
@@ -75,6 +85,7 @@ if (app.Environment.IsDevelopment())
 
 app.UseExceptionHandler();      // виняток → ProblemDetails без stack trace
 app.UseStatusCodePages();       // порожні 404/405/415 теж отримують тіло ProblemDetails
+app.UseCors("web");             // обов'язково до MapProducts — інакше маршрути не отримають CORS-заголовків
 
 if (app.Environment.IsDevelopment())
 {

@@ -1,0 +1,16 @@
+﻿@page "/"
+
+<PageTitle>CrossApp · Склад</PageTitle>
+
+<h1>Склад — браузерний клієнт</h1>
+
+<p>
+    Цей застосунок (src/Web, Blazor Web App) показує і змінює товари складу через HTTP API (src/Api).
+    До бази даних Web не звертається: усі дані й бізнес-правила — на сервері Api.
+</p>
+<p>
+    Режим відтворення — <strong>Interactive Server</strong>: код компонентів виконується на сервері Web,
+    браузер отримує оновлення сторінки через SignalR, а запити до Api робить сервер Web.
+</p>
+
+<a class="btn btn-primary" href="products">Перейти до товарів</a>

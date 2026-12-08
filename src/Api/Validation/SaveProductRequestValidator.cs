@@ -1,4 +1,4 @@
-using Api.Contracts;
+using CrossApp.Contracts;
 using FluentValidation;
 
 namespace Api.Validation;
@@ -12,7 +12,7 @@ public sealed class SaveProductRequestValidator : AbstractValidator<SaveProductR
         // WithMessage стосується лише правила, що стоїть безпосередньо перед ним, тому повідомлення — після кожного
         RuleFor(r => r.Sku)
             .NotEmpty().WithMessage("Артикул обов'язковий.")
-            .MaximumLength(50).WithMessage("Артикул — до 50 символів.");
+            .MaximumLength(32).WithMessage("Артикул — до 32 символів.");   // як стовпець Sku у БД (тиждень 11)
 
         RuleFor(r => r.Name)
             .NotEmpty().WithMessage("Назва обов'язкова, до 200 символів.")
