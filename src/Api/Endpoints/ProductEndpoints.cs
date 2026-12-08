@@ -3,6 +3,7 @@ using Api.Validation;
 using Core.Abstractions;
 using Core.Reports;
 using Core.Services;
+using Infrastructure;
 using Microsoft.AspNetCore.Http.HttpResults;
 
 namespace Api.Endpoints;
@@ -79,6 +80,18 @@ public static class ProductEndpoints
                     ? TypedResults.NoContent()
                     : TypedResults.NotFound())
             .WithSummary("Видалити товар");
+
+        // GET /api/products/{id}/batches — тиждень 11: журнал надходжень товару (зв'язок 1:N, таблиця Batches)
+        group.MapGet("/{id}/batches", Results<Ok<IReadOnlyList<BatchDto>>, NotFound>
+            (string id, ICatalogStore store, BatchJournal journal) =>
+            {
+                if (store.GetById(id) is null) return TypedResults.NotFound();
+                IReadOnlyList<BatchDto> batches = journal.ForProduct(id)
+                    .Select(b => new BatchDto(b.Id, b.Amount, b.ReceivedAt))
+                    .ToList();
+                return TypedResults.Ok(batches);
+            })
+            .WithSummary("Партії надходжень товару");
 
         // POST /api/products/{id}/receive і /issue — прихід і видача.
         // Видача понад залишок — DomainException, яку ApiExceptionHandler перетворює на 409 Conflict (додаткове завдання 3)

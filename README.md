@@ -42,14 +42,21 @@ CrossApp/
 │   └── Api.Tests/           # Інтеграційні тести Api на WebApplicationFactory (ЛР10, дод. завдання 4)
 │       └── ProductApiTests.cs
 └── src/
-    ├── Api/                 # HTTP API на Minimal API (ЛР10); посилання лише на Core
+    ├── Api/                 # HTTP API на Minimal API (ЛР10); посилання на Core та Infrastructure (ЛР11)
     │   ├── Program.cs       # DI, ProblemDetails, обробник винятків, OpenAPI + Scalar (лише Development)
     │   ├── Api.http         # Готові запити: повний цикл create-read-update-delete і помилки
     │   ├── Contracts/       # HTTP-контракт: ProductDto, SaveProductRequest, StockChangeRequest, PagedResult
     │   ├── Endpoints/ProductEndpoints.cs # Маршрути /api/products
     │   ├── Validation/      # FluentValidation-валідатори і фільтр ValidationFilter<T> (дод. завдання 2)
     │   ├── Errors/ApiExceptionHandler.cs # DomainException → 409, кривий JSON → 400 (дод. завдання 3)
-    │   └── Properties/launchSettings.json # Порт http://localhost:5080
+    │   ├── Properties/launchSettings.json # Порт http://localhost:5080
+    │   └── data/app.db      # База SQLite (створюється міграціями, у .gitignore) (ЛР11)
+    │
+    ├── Infrastructure/      # ЛР11: усе, що знає про EF Core; посилання на Core
+    │   ├── Persistence/     # ProductRow, BatchRow (1:N), AppDbContext (Fluent API)
+    │   ├── EfCatalogStore.cs # ICatalogStore на SQLite: Row ↔ Product через Product.Create
+    │   ├── BatchJournal.cs  # Журнал надходжень (таблиця Batches)
+    │   └── Migrations/      # Міграція InitialCreate + знімок моделі (у git)
     │
     ├── Core/                # Бібліотека класів (.NET Class Library)
     │   ├── Core.csproj      # Конфігурація (multi-targeting: net8.0;net10.0)
@@ -147,6 +154,10 @@ dotnet build src/Core/Core.csproj
 ### Сценарії запуску застосунку
 
 ```bash
+# ЛР11: міграції бази SQLite (src/Api/data/app.db)
+dotnet tool install --global dotnet-ef --version "10.*"      # один раз на машину
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+
 # ЛР10: HTTP API (порт 5080; Scalar UI — http://localhost:5080/scalar/v1)
 dotnet run --project src/Api --urls http://localhost:5080
 dotnet test                                                   # Core.Tests + Api.Tests
@@ -531,7 +542,7 @@ dotnet user-secrets list --project src/Cli
 - **DTO:** назовні віддається `Api.Contracts.ProductDto` (`id, sku, name, unit, quantity`), а не `Product`; вхідний — `SaveProductRequest`.
 - **Валідація:** FluentValidation + фільтр `ValidationFilter<T>` → 400 `ValidationProblem` зі словником «поле → повідомлення». Кривий JSON / порожнє тіло → 400, не 500.
 - **Помилки:** `AddProblemDetails` + `UseExceptionHandler` + `ApiExceptionHandler`: `DomainException` → 409, невідомий виняток → 500 ProblemDetails без stack trace.
-- **DI:** `ICatalogStore` (InMemoryCatalogStore з 20 товарами) і `CatalogService` — **Singleton**: дані живуть між запитами; сховище потокобезпечне (`lock`). Валідатори — Singleton (без стану). Залежності приходять параметрами делегата маршруту.
+- **DI:** на тижні 10 `ICatalogStore` (InMemoryCatalogStore) і `CatalogService` були **Singleton**; з тижня 11 — **Scoped** `EfCatalogStore` над SQLite (див. розділ 14). Валідатори — Singleton (без стану). Залежності приходять параметрами делегата маршруту.
 - **Подія тижня 6:** `CatalogService.Changed` слухає логер Api (`Каталог: Added 3988442e +40 → залишок 40`).
 
 ### Приклади curl
@@ -561,3 +572,51 @@ curl -i -X POST http://localhost:5080/api/products -H "Content-Type: application
 2. **FluentValidation через `AddEndpointFilter`:** `SaveProductRequestValidator`, `StockChangeRequestValidator`, `ValidationFilter<T>` (`.WithValidation<T>()`).
 3. **`DomainException` → 409 Conflict** окремим `IExceptionHandler` (`ApiExceptionHandler`); там же некоректне тіло → 400.
 4. **Інтеграційні тести** (`tests/Api.Tests`, `WebApplicationFactory<Program>`, 9 тестів): POST → 201, GET за `Location` → 200; 400 за полями і за кривим JSON; PUT; DELETE → 404; 409; пагінація; 500 без деталей; OpenAPI/Scalar вимкнені в Production.
+
+---
+
+## 14. EF Core + SQLite: міграції, зв'язок 1:N (ЛР11)
+
+Сховище Api тепер — база SQLite. Маршрути, DTO і формат відповідей тижня 10 **не змінилися**: змінилася лише реєстрація в DI.
+
+**Напрямок залежностей:** `Core` (домен та інтерфейси, **без EF Core**) ← `Infrastructure` (EF Core, реалізує `ICatalogStore`) ← `Api` (реєструє реалізації). Cli лишається на сховищах тижнів 5 і 9.
+
+- **Моделі зберігання** (`src/Infrastructure/Persistence`): `ProductRow` 1:N `BatchRow`. `Product` не змінювався і навігацій не має; `ProductRow` → `Product` лише через `Product.Create` (інваріанти перевіряються і для даних з БД).
+- **`AppDbContext` (Fluent API):** string-ключ `Id` (до 32), обов'язкові `Sku` (до 32, **унікальний індекс**), `Name` (до 200), `Unit` (до 20); зовнішній ключ `Batches.ProductId` → `Products.Id`, `DeleteBehavior.Cascade`. Стартові 20 товарів потрапляють у міграцію (`HasData`).
+- **`EfCatalogStore`:** читання — `AsNoTracking`, запис — `SaveChanges`; повторний артикул → `DomainException` → **409**, а не 500 з `UNIQUE constraint failed`.
+- **Партії (`BatchRow`)** — незмінний журнал надходжень: рядок пише прихід (`POST /api/products/{id}/receive`, подія `Received` тижня 6), звичайний `PUT` партію не створює. Перегляд: `GET /api/products/{id}/batches`.
+- **DI:** `AddDbContext<AppDbContext>` (Scoped), `AddScoped<ICatalogStore, EfCatalogStore>()`, `CatalogService` — теж Scoped.
+
+### Рядок підключення
+| Ключ | Значення за замовчуванням | Змінна середовища |
+|---|---|---|
+| `ConnectionStrings:AppDb` | `Data Source=data/app.db` (у `src/Api/appsettings.json`) | `ConnectionStrings__AppDb` |
+
+Відносний шлях рахується від `ContentRootPath` Api (каталог `src/Api`), тож файл — `src/Api/data/app.db` незалежно від того, з якого каталогу запущено `dotnet run` чи `dotnet ef`; каталог `data` створюється кодом.
+
+### Команди міграцій
+```bash
+dotnet tool install --global dotnet-ef --version "10.*"        # або: dotnet tool update --global dotnet-ef --version "10.*"
+dotnet ef migrations add <Назва> --project src/Infrastructure --startup-project src/Api
+dotnet ef database update        --project src/Infrastructure --startup-project src/Api
+dotnet ef migrations list        --project src/Infrastructure --startup-project src/Api
+dotnet ef migrations script      --project src/Infrastructure --startup-project src/Api   # SQL-скрипт
+```
+У Development Api сам застосовує міграції при старті (`Database.Migrate()`); у Production — лише командою `database update`.
+
+### Як скинути базу
+```bash
+dotnet ef database drop --force --project src/Infrastructure --startup-project src/Api   # або видалити src/Api/data/app.db*
+dotnet ef database update       --project src/Infrastructure --startup-project src/Api   # схема і 20 товарів відтворюються з міграцій
+```
+
+### Перевірка збереження між запусками
+```bash
+dotnet run --project src/Api --urls http://localhost:5080
+# POST /api/products (Scalar або Api.http) → 201, id = 91c9c21a
+# Ctrl+C, знову dotnet run …
+curl -s http://localhost:5080/api/products/91c9c21a     # запис на місці
+```
+Переглянути таблиці: DB Browser for SQLite / розширення «SQLite Viewer» у VS Code, або `sqlite3 src/Api/data/app.db ".tables"` → `Batches  Products  __EFMigrationsHistory  …`.
+
+**Тести:** `tests/Api.Tests` (12 тестів) запускають Api на окремому тимчасовому файлі SQLite на кожен тест (`ConnectionStrings:AppDb` перекривається), тому робоча `app.db` не змінюється; додано тести збереження після «перезапуску», 409 на повторний артикул і запису партії при приході.

@@ -484,3 +484,8 @@ $RECYCLE.BIN/
 # ЛР9: дані, створені під час роботи, і локальні secrets
 *.json.tmp
 secrets.json
+
+# ЛР11: файли бази SQLite відтворюються міграціями (dotnet ef database update) і в git не потрапляють
+*.db
+*.db-shm
+*.db-wal
